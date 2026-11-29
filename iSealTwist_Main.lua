@@ -10,6 +10,13 @@ local function IsSecret(value)
     return issecretvalue and issecretvalue(value) or false
 end
 
+function iST:ArePlayerAurasRestricted()
+    local check = C_Secrets and C_Secrets.ShouldAurasBeSecret
+    if type(check) ~= "function" then return false end
+    local ok, restricted = pcall(check)
+    return ok and not IsSecret(restricted) and restricted == true
+end
+
 local function GetLocalizedSpellName(spellID, fallback)
     local ok, localizedName = pcall(C_Spell.GetSpellName, spellID)
     if ok and not IsSecret(localizedName) and type(localizedName) == "string" then
@@ -347,6 +354,7 @@ iST.SettingsDefault = {
     showStackSwordImages = false,
     swordFrameStyle = "Original",
     showVerticalSword = false,
+    verticalSwordOrientation = "VERTICAL",
     verticalSwordVisibility = "ALWAYS",
     verticalSwordMode = "SHARED",
     verticalSwordStyle = "Ashbringer_Forged",
@@ -1519,6 +1527,10 @@ function iST:ShouldShowAuxiliaryCues()
         or self.State.InCombat or self.State.TestMode)
 end
 
+function iST:CanEditLayout()
+    return self:ShouldShowBar() or (iSTSettings.enabled and self:HasEnabledGenericReminder())
+end
+
 function iST:HasActiveSeal()
     local expires = self.State.SealExpiresAt
     local seal = self.State.CurrentSealName
@@ -2192,7 +2204,8 @@ function iST:ScanForActiveSealOutOfCombat(sourceEvent, preferredID)
         if spellID ~= currentID and spellID ~= preferredID and checkSpell(spellID) then return end
     end
 
-    self:ClearCurrentSeal()
+    -- In a restricted instance a nil spell lookup can mean the aura is hidden.
+    if not self:ArePlayerAurasRestricted() then self:ClearCurrentSeal() end
 end
 
 local EMPTY_AURA_CHANGES = {}
@@ -2455,7 +2468,7 @@ function iST:ToggleBarLock()
 end
 
 function iST:ToggleLayoutEdit()
-    if self.State.InCombat or (InCombatLockdown and InCombatLockdown()) or not self:ShouldShowBar() then return end
+    if self.State.InCombat or (InCombatLockdown and InCombatLockdown()) or not self:CanEditLayout() then return end
     local wasEditing = self.State.EditMode == true
     self:SetBarLocked(wasEditing)
     if not wasEditing and self.State.EditMode then self:SettingsClose() end
@@ -2766,21 +2779,25 @@ function iST:StartEditMode()
     if not iSTSettings.enabled or not self.BarFrame or self.State.InCombat then return end
     local state = self.State
     if state.EditMode then return end
-    if not state.TestMode then
+    local showBar = self:ShouldShowBar()
+    if not showBar and not self:CanEditLayout() then return end
+    if showBar and not state.TestMode then
         state.TestSwingSnapshot = { state.WeaponSpeed, state.LastSwingTime, state.NextSwingTime }
     end
     state.TestModeGeneration = (state.TestModeGeneration or 0) + 1
-    state.TestMode, state.StackTestMode, state.EditMode = true, true, true
+    state.TestMode, state.StackTestMode, state.EditMode = true, showBar, true
     if self.UpdateLayoutControls then self:UpdateLayoutControls() end
-    state.PreviewStacks = 2
-    state.EditSealExpiresAt = GetTime() + 25
-    state.WeaponSpeed = 3.6
-    state.LastSwingTime = GetTime()
-    state.NextSwingTime = GetTime() + 3.6
-    self:ShowBar()
-    self:UpdateSealDisplay()
-    self:UpdateWrathDisplay()
-    if iSTSettings.showCenterSwitchText then self:SetCenterSwitchMoveMode(true) end
+    if showBar then
+        state.PreviewStacks = 2
+        state.EditSealExpiresAt = GetTime() + 25
+        state.WeaponSpeed = 3.6
+        state.LastSwingTime = GetTime()
+        state.NextSwingTime = GetTime() + 3.6
+        self:ShowBar()
+        self:UpdateSealDisplay()
+        self:UpdateWrathDisplay()
+        if iSTSettings.showCenterSwitchText then self:SetCenterSwitchMoveMode(true) end
+    end
     self:UpdateReminders()
     self:UpdateMoveSurfaceMouse()
     self:UpdateMoveOutlines()
@@ -2970,7 +2987,7 @@ local function OnEvent(self, event, ...)
         end
         if iST.State.ResumeEditAfterCombat then
             iST.State.ResumeEditAfterCombat = nil
-            if not iSTSettings.barLocked and iST:ShouldShowBar() then iST:SetBarLocked(false) end
+            if not iSTSettings.barLocked and iST:CanEditLayout() then iST:SetBarLocked(false) end
         end
         return
     end

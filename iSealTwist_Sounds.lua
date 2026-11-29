@@ -115,7 +115,7 @@ function iST:CheckCueSound(which)
         return
     end
 
-    self:PrintToChat("[iST] Preview a reminder with /ist soundcheck fury, seal, blessing, or aura.")
+    self:PrintToChat("[iST] Use /ist soundcheck <reminder> to preview any reminder listed below.")
     for _, reminderKind in ipairs(self.ReminderKinds) do
         local settings = reminders[reminderKind]
         self:PrintToChat(string.format("[iST] %s sound: reminder=%s, low=%s, missing=%s.",
@@ -125,6 +125,7 @@ function iST:CheckCueSound(which)
 end
 
 function iST:UpdateReminderSound(kind, settings, inCombat, eligible, visible, preview, known, active, warning)
+    if self.State.ReminderMatchComplete then return end
     local stages = self.State.ReminderSoundStages
     if not stages then stages = {}; self.State.ReminderSoundStages = stages end
     if not inCombat or not visible or not settings.enabled or not eligible then
@@ -136,9 +137,11 @@ function iST:UpdateReminderSound(kind, settings, inCombat, eligible, visible, pr
     if preview or not known then return end
     local stage = not active and "missing" or warning and "expiring" or nil
     if stage == stages[kind] then return end
+    local shouldPlay = (stage == "missing" and settings.soundMissing)
+        or (stage == "expiring" and settings.soundExpiring)
+    if shouldPlay and not self:CanPlayReminderSound() then return end
     stages[kind] = stage
-    if (stage == "missing" and settings.soundMissing)
-        or (stage == "expiring" and settings.soundExpiring) then
+    if shouldPlay then
         local played = self:PlayCueSound(settings.soundChoice)
         if iSTSettings.debugMode then
             self:DebugMsg(string.format("%s reminder sound (%s): %s playback %s.",

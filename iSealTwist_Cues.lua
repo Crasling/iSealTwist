@@ -1686,7 +1686,7 @@ function iST:ObserveVerticalSwordEcho(instanceID, seal, newlyAdded)
     end
 end
 
-local SWORD_CLIP_WIDTH = 256
+local SWORD_CLIP_WIDTH = 320
 local SWORD_BUILDING_GATE_TEXT = string.rep("W", 16)
 
 local function BindSwordWarningThreshold(frame, row, target)
@@ -1946,9 +1946,10 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
         aspect = math.max(aspect, self:GetVerticalSwordAspectRatio(settings.verticalSwordSecondStyle))
     end
     local width = height * aspect
-    if frame.height ~= height or frame.width ~= width then
-        frame:SetSize(width, height)
-        frame.width, frame.height = width, height
+    local horizontal = settings.verticalSwordOrientation == "HORIZONTAL"
+    if frame.height ~= height or frame.width ~= width or frame.horizontal ~= horizontal then
+        frame:SetSize(horizontal and height or width, horizontal and width or height)
+        frame.width, frame.height, frame.horizontal = width, height, horizontal
     end
     if frame.preview ~= preview then
         frame.handle:SetShown(preview == true)
@@ -2045,7 +2046,7 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
         settings.twistFromSeal, settings.twistIntoSeal, settings.twistFromStacks, settings.twistIntoStacks,
         settings.verticalSwordOpacity, tostring(settings.showVerticalSwordPhaseMarker),
         tostring(settings.showVerticalSwordSealGlow), tostring(settings.fadeVerticalSwordGlow),
-        settings.verticalSwordCorrectGlowScale, settings.verticalSwordWrongGlowScale, height }, ":")
+        settings.verticalSwordCorrectGlowScale, settings.verticalSwordWrongGlowScale, height, tostring(horizontal) }, ":")
     if frame.visualKey ~= visualKey then
         if frame.emptyArtwork then self:RenderVerticalSword(frame.emptyArtwork, 0, settings.twistFromSeal, height) end
         local emptyLayout = self:GetVerticalSwordWarningLayout(settings.twistFromSeal)

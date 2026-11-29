@@ -2,6 +2,15 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.10.3 - Echo Swords & Generic Reminders
+--------------------------------------------------------------------------------
+[ADDED] Choose a vertical or horizontal layout for the movable Echo Sword.
+[ADDED] Optional reminders for Well Fed, Magical Awareness in dungeons, and three Well-Rested stacks below level 60. They work on any class, hide in combat by default, and stay hidden in battlegrounds.
+[ADDED] See how long to keep eating buff food or resting in a Cozy Sleeping Bag.
+[FIXED] Fewer false missing-buff warnings in battlegrounds. Reminder sounds stop when the match ends.
+[FIXED] Any Blessing you cast on yourself satisfies the reminder if another player supplies your selected Blessing.
+[FIXED] Protection-only Righteous Fury reminders skip buff checks outside Protection.
+
 v0.10.2 - Seal Timer and Settings
 --------------------------------------------------------------------------------
 [FIXED] The Seal timer shows the remaining time when the combat-only swing bar fades in.

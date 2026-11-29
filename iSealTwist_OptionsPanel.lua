@@ -967,6 +967,21 @@ local function CreateColorEditor(parent, label, yOffset, getFunc, onChange, capt
     return nextY, RefreshSwatch, button
 end
 
+local function CloseOtherAddonMenus()
+    local iWR = _G.iWR
+    local windows = {
+        _G.iRCSettingsFrame, _G.iRCMainFrame, _G.iRCConnectionFrame,
+        _G.iNIFSettingsFrame, _G.iNIFRollTracker,
+        iWR and iWR.SettingsFrame, _G.iWRDatabaseFrame,
+    }
+    for _, window in pairs(windows) do
+        if window:IsShown() then window:Hide() end
+    end
+    if iWR and iWR.HideNoteEditorForAddonMenu then
+        iWR:HideNoteEditorForAddonMenu()
+    end
+end
+
 -- Build the window once; opening it later reuses the same controls.
 function iST:CreateOptionsPanel()
     if self.SettingsFrame then return end
@@ -1199,11 +1214,19 @@ function iST:CreateOptionsPanel()
     local iNIFContent = CreateTabContent("iNIF")
     local iRCContent = CreateTabContent("iRC")
     local reminderContents, soundContents = {}, {}
+    local genericRemindersContent = CreateTabContent("reminders", L["TabGenericReminders"])
+    local genericSoundsContent = CreateTabContent("sounds", L["TabGenericReminders"])
     for _, kind in ipairs(iST.ReminderKinds) do
         local title = iST:GetReminderTitle(kind)
-        reminderContents[kind] = CreateTabContent("reminders", title)
-        soundContents[kind] = CreateTabContent("sounds", title)
+        local generic = iST.GenericReminderKinds[kind]
+        reminderContents[kind] = generic and genericRemindersContent or CreateTabContent("reminders", title)
+        soundContents[kind] = generic and genericSoundsContent or CreateTabContent("sounds", title)
     end
+    local genericReminderLabels = {
+        WELL_FED = { "ReminderEnableWellFed", "ReminderWellFedDesc" },
+        AWARENESS = { "ReminderEnableAwareness", "ReminderAwarenessDesc" },
+        WELL_RESTED = { "ReminderEnableWellRested", "ReminderWellRestedDesc" },
+    }
 
     local previewSpace
     local function LayoutPreviewSpace(height)
@@ -1341,7 +1364,7 @@ function iST:CreateOptionsPanel()
         local reason = CombatReason(inCombat)
         if reason then return reason end
         if not iSTSettings.enabled then return L["SettingsEnableOption"]:format(L["EnableAddon"]) end
-        if not iST:ShouldShowBar() then return L["SettingsPaladinOnly"]:format(L["OnlyAsPaladin"]) end
+        if not iST:CanEditLayout() then return L["SettingsPaladinOnly"]:format(L["OnlyAsPaladin"]) end
     end)
 
     local editControls = CreateFrame("Frame", nil, UIParent, BACKDROP_TEMPLATE)
@@ -2661,6 +2684,22 @@ function iST:CreateOptionsPanel()
             end, nil, nil, L["VerticalSwordVisibilityDesc"])
         DependsOn(swordVisibility, verticalSwordBlocked)
         local RefreshSwordPreview
+        local swordOrientation
+        swordOrientation, y = CreateSettingsDropdown(swordsContent, L["EchoSwordOrientation"], y, 310,
+            function()
+                return {
+                    { value = "VERTICAL", text = L["EchoSwordVertical"] },
+                    { value = "HORIZONTAL", text = L["EchoSwordHorizontal"] },
+                }
+            end,
+            function() return iSTSettings.verticalSwordOrientation end,
+            function(value)
+                if verticalSwordBlocked(CombatLocked()) then return end
+                iSTSettings.verticalSwordOrientation = value
+                iST:UpdateWrathDisplay()
+                RefreshSwordPreview()
+            end, nil, nil, L["EchoSwordOrientationDesc"])
+        DependsOn(swordOrientation, verticalSwordBlocked)
         do
             local modeDropdown
             modeDropdown, y = CreateSettingsDropdown(swordsContent, L["VerticalSwordMode"], y, 310,
@@ -2696,13 +2735,9 @@ function iST:CreateOptionsPanel()
         local firstHilt = iST:CreateVerticalSwordHiltGlow(preview, firstSword)
         local secondHilt = iST:CreateVerticalSwordHiltGlow(preview, secondSword)
         local pairPreviewStatus
-        secondSword:ClearAllPoints()
-        secondSword:SetPoint("CENTER", preview, "CENTER", 46, -2)
         local firstSealLabel = preview:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        firstSealLabel:SetPoint("BOTTOM", preview, "BOTTOM", -46, 7)
         firstSealLabel:SetText(L["VerticalSwordPreviewSeal1"])
         local secondSealLabel = preview:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        secondSealLabel:SetPoint("BOTTOM", preview, "BOTTOM", 46, 7)
         secondSealLabel:SetText(L["VerticalSwordPreviewSeal2"])
 
         RefreshSwordPreview = function()
@@ -2713,16 +2748,32 @@ function iST:CreateOptionsPanel()
             local showBoth = perSeal or iSTSettings.showVerticalSwordSealGlow or firstLayout ~= nil
             local firstStatus = perSeal and pairPreviewStatus or "ACTIVE"
             local secondStatus = perSeal and pairPreviewStatus or "SWITCH"
+            local horizontal = iSTSettings.verticalSwordOrientation == "HORIZONTAL"
+            local length = horizontal and 100 or 108
             firstSword:ClearAllPoints()
-            firstSword:SetPoint("CENTER", preview, "CENTER", showBoth and -46 or 0, -2)
-            iST:RenderVerticalSword(firstSword, 3, firstSeal, 108)
-            if showBoth or secondSword:IsShown() then
-                iST:RenderVerticalSword(secondSword, showBoth and 3 or 0, secondSeal, 108)
+            secondSword:ClearAllPoints()
+            firstSealLabel:ClearAllPoints()
+            secondSealLabel:ClearAllPoints()
+            if horizontal and showBoth then
+                firstSword:SetPoint("CENTER", preview, "CENTER", 31, 26)
+                secondSword:SetPoint("CENTER", preview, "CENTER", 31, -32)
+                firstSealLabel:SetPoint("LEFT", preview, "LEFT", 9, 26)
+                secondSealLabel:SetPoint("LEFT", preview, "LEFT", 9, -32)
+            else
+                firstSword:SetPoint("CENTER", preview, "CENTER", showBoth and -46 or 0, -2)
+                secondSword:SetPoint("CENTER", preview, "CENTER", 46, -2)
+                firstSealLabel:SetPoint("BOTTOM", preview, "BOTTOM", -46, 7)
+                secondSealLabel:SetPoint("BOTTOM", preview, "BOTTOM", 46, 7)
             end
-            iST:RenderVerticalSwordWarning(firstSkull, firstLayout, 108, firstStatus)
-            iST:RenderVerticalSwordWarning(secondSkull, secondLayout, 108, showBoth and secondStatus or nil)
-            iST:RenderVerticalSwordHiltGlow(firstHilt, iST:GetVerticalSwordHiltLayout(firstSeal), 108, firstStatus)
-            iST:RenderVerticalSwordHiltGlow(secondHilt, iST:GetVerticalSwordHiltLayout(secondSeal), 108, secondStatus)
+            iST:RenderVerticalSword(firstSword, 3, firstSeal, length)
+            if showBoth or secondSword:IsShown() then
+                iST:RenderVerticalSword(secondSword, showBoth and 3 or 0, secondSeal, length)
+            end
+            iST:RenderVerticalSwordWarning(firstSkull, firstLayout, length, firstStatus)
+            iST:RenderVerticalSwordWarning(secondSkull, secondLayout, length, showBoth and secondStatus or nil)
+            iST:RenderVerticalSwordHiltGlow(firstHilt, iST:GetVerticalSwordHiltLayout(firstSeal), length, firstStatus)
+            iST:RenderVerticalSwordHiltGlow(secondHilt, iST:GetVerticalSwordHiltLayout(secondSeal),
+                length, showBoth and secondStatus or nil)
             secondSword:SetShown(showBoth)
             firstSealLabel:SetText(L[perSeal and "VerticalSwordPreviewSeal1"
                 or firstLayout and "VerticalSwordAttackPhase" or "VerticalSwordBuildPhase"])
@@ -3079,12 +3130,64 @@ function iST:CreateOptionsPanel()
             { "hideWhileDead", "ReminderHideWhileDead" },
             { "hideInCapitals", "ReminderHideInCapitals" },
         }
-        local reminderOff = L["SettingsEnableOption"]:format(L["ReminderEnable"])
         local warningOff = L["SettingsReminderNeedsWarningTime"]:format(L["ReminderThreshold"])
+        local genericY = -10
+        local genericKinds = {}
         for reminderIndex, kind in ipairs(iST.ReminderKinds) do
-            local remindersContent, y = reminderContents[kind], -10
+            local labels = genericReminderLabels[kind]
+            if labels then
+                genericKinds[#genericKinds + 1] = kind
+                local settings = iSTSettings.reminders[kind]
+                _, genericY = CreateSettingsCheckbox(genericRemindersContent, L[labels[1]], L[labels[2]], genericY,
+                    function() return settings.enabled end,
+                    function(value) settings.enabled = value; iST:ApplyReminderSettings() end)
+            end
+        end
+        genericY = genericY - 12
+        _, genericY = CreateSectionHeader(genericRemindersContent, L["SectionGenericReminderDisplay"], genericY)
+        local function GenericReminderBlocked()
+            if not iST:HasEnabledGenericReminder() then return L["SettingsEnableGenericReminder"] end
+        end
+        local function SharedTimeBlocked()
+            local food, awareness = iSTSettings.reminders.WELL_FED, iSTSettings.reminders.AWARENESS
+            if iSTSettings.reminders.WELL_RESTED.enabled and iST:CanUseWellRestedReminder() then return end
+            if not food.enabled and not awareness.enabled then return L["SettingsEnableGenericReminder"] end
+            if not ((food.enabled and food.warningSeconds > 0) or (awareness.enabled and awareness.warningSeconds > 0)) then
+                return warningOff
+            end
+        end
+        local function AddSharedCheckbox(key, labelKey, kinds, desc, blocked)
+            local label = L[labelKey]
+            local initial = iSTSettings.reminders[kinds[1]][key]
+            local mixed = false
+            for _, kind in ipairs(kinds) do
+                if iSTSettings.reminders[kind][key] ~= initial then mixed = true; break end
+            end
+            local checkbox
+            checkbox, genericY = CreateSettingsCheckbox(genericRemindersContent, label, desc or L[labelKey .. "Desc"],
+                genericY, function() return not mixed and initial end,
+                function(value)
+                    for _, kind in ipairs(kinds) do iSTSettings.reminders[kind][key] = value end
+                    checkbox.Text:SetText(label)
+                    iST:ApplyReminderSettings()
+                end)
+            if mixed then checkbox.Text:SetText(L["ReminderMixedSetting"]:format(label)) end
+            DependsOn(checkbox, blocked or GenericReminderBlocked)
+        end
+        AddSharedCheckbox("showIcon", "ReminderShowIcon", genericKinds)
+        AddSharedCheckbox("showTime", "ReminderShowTime", genericKinds, L["GenericReminderShowTimeDesc"], SharedTimeBlocked)
+        AddSharedCheckbox("hideInCombat", "ReminderHideInCombat", genericKinds)
+        for _, option in ipairs(visibilityOptions) do AddSharedCheckbox(option[1], option[2], genericKinds) end
+        genericY = genericY - 12
+
+        for reminderIndex, kind in ipairs(iST.ReminderKinds) do
+            local generic = genericReminderLabels[kind]
+            local remindersContent, y = reminderContents[kind], generic and genericY or -10
             local reminderKind = kind
             local settings = iSTSettings.reminders[kind]
+            local timed = kind ~= "AURA" and kind ~= "WELL_RESTED"
+            local enableLabel = L[generic and generic[1] or "ReminderEnable"]
+            local reminderOff = L["SettingsEnableOption"]:format(enableLabel)
             local function ReminderBlocked()
                 if not settings.enabled then return reminderOff end
             end
@@ -3094,8 +3197,10 @@ function iST:CreateOptionsPanel()
             end
             _, y = CreateSectionHeader(remindersContent, iST:GetReminderTitle(kind), y)
             y = y - 6
-            _, y = CreateSettingsCheckbox(remindersContent, L["ReminderEnable"], nil, y,
-                function() return settings.enabled end, function(value) set("enabled", value) end)
+            if not generic then
+                _, y = CreateSettingsCheckbox(remindersContent, enableLabel, nil, y,
+                    function() return settings.enabled end, function(value) set("enabled", value) end)
+            end
             if settings.spell then
                 local spellDropdown
                 local label = kind == "BLESSING" and L["ReminderChooseBlessing"] or L["ReminderChooseAura"]
@@ -3104,7 +3209,7 @@ function iST:CreateOptionsPanel()
                     function() return settings.spell end, function(value) set("spell", value) end)
                 DependsOn(spellDropdown, ReminderBlocked)
             end
-            if kind ~= "AURA" then
+            if timed then
                 y = y - 6
                 local thresholdSlider
                 thresholdSlider, y = CreateCustomSlider(remindersContent, L["ReminderThreshold"], y,
@@ -3113,51 +3218,53 @@ function iST:CreateOptionsPanel()
                     function(value) return value == 0 and L["ReminderMissingOnly"] or string.format(L["ReminderSeconds"], value) end)
                 DependsOn(thresholdSlider, ReminderBlocked)
             end
-            _, y = CreateSectionHeader(remindersContent, L["SectionReminderVisibility"], y)
-            if kind == "FURY" then
-                local protCheckbox
-                protCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderProtOnly"], L["ReminderProtOnlyDesc"], y,
-                    function() return settings.protOnly end, function(value) set("protOnly", value) end)
-                DependsOn(protCheckbox, ReminderBlocked)
-                local dungeonCheckbox
-                dungeonCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderDungeonsOnly"], L["ReminderDungeonsOnlyDesc"], y,
-                    function() return settings.dungeonsOnly end, function(value) set("dungeonsOnly", value) end)
-                DependsOn(dungeonCheckbox, ReminderBlocked)
-                local partyCheckbox
-                partyCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderPartyOnly"], L["ReminderPartyOnlyDesc"], y,
-                    function() return settings.partyOnly end, function(value) set("partyOnly", value) end)
-                DependsOn(partyCheckbox, ReminderBlocked)
-            else
-                local combatCheckbox
-                combatCheckbox, y = CreateSettingsCheckbox(remindersContent, L["OnlyInCombat"], nil, y,
-                    function() return settings.onlyInCombat end, function(value) set("onlyInCombat", value) end)
-                DependsOn(combatCheckbox, ReminderBlocked)
-            end
-            if kind == "SEAL" then
-                local idleCheckbox
-                idleCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderHideAfterIdle"], L["ReminderHideAfterIdleDesc"], y,
-                    function() return settings.hideAfterIdle end, function(value) set("hideAfterIdle", value) end)
-                DependsOn(idleCheckbox, ReminderBlocked)
-            end
-            for _, option in ipairs(visibilityOptions) do
-                local key, label = option[1], option[2]
-                local checkbox
-                checkbox, y = CreateSettingsCheckbox(remindersContent, L[label], L[label .. "Desc"], y,
-                    function() return settings[key] end, function(value) set(key, value) end)
-                DependsOn(checkbox, ReminderBlocked)
-            end
-            _, y = CreateSectionHeader(remindersContent, L["SectionReminderAppearance"], y)
-            local iconCheckbox
-            iconCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderShowIcon"], nil, y,
-                function() return settings.showIcon end, function(value) set("showIcon", value) end)
-            DependsOn(iconCheckbox, ReminderBlocked)
-            if kind ~= "AURA" then
-                local timeCheckbox
-                timeCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderShowTime"], nil, y,
-                    function() return settings.showTime end, function(value) set("showTime", value) end)
-                DependsOn(timeCheckbox, function()
-                    return ReminderBlocked() or (settings.warningSeconds <= 0 and warningOff or nil)
-                end)
+            if not generic then
+                _, y = CreateSectionHeader(remindersContent, L["SectionReminderVisibility"], y)
+                if kind == "FURY" then
+                    local protCheckbox
+                    protCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderProtOnly"], L["ReminderProtOnlyDesc"], y,
+                        function() return settings.protOnly end, function(value) set("protOnly", value) end)
+                    DependsOn(protCheckbox, ReminderBlocked)
+                    local dungeonCheckbox
+                    dungeonCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderDungeonsOnly"], L["ReminderDungeonsOnlyDesc"], y,
+                        function() return settings.dungeonsOnly end, function(value) set("dungeonsOnly", value) end)
+                    DependsOn(dungeonCheckbox, ReminderBlocked)
+                    local partyCheckbox
+                    partyCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderPartyOnly"], L["ReminderPartyOnlyDesc"], y,
+                        function() return settings.partyOnly end, function(value) set("partyOnly", value) end)
+                    DependsOn(partyCheckbox, ReminderBlocked)
+                else
+                    local combatCheckbox
+                    combatCheckbox, y = CreateSettingsCheckbox(remindersContent, L["OnlyInCombat"], nil, y,
+                        function() return settings.onlyInCombat end, function(value) set("onlyInCombat", value) end)
+                    DependsOn(combatCheckbox, ReminderBlocked)
+                end
+                if kind == "SEAL" then
+                    local idleCheckbox
+                    idleCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderHideAfterIdle"], L["ReminderHideAfterIdleDesc"], y,
+                        function() return settings.hideAfterIdle end, function(value) set("hideAfterIdle", value) end)
+                    DependsOn(idleCheckbox, ReminderBlocked)
+                end
+                for _, option in ipairs(visibilityOptions) do
+                    local key, label = option[1], option[2]
+                    local checkbox
+                    checkbox, y = CreateSettingsCheckbox(remindersContent, L[label], L[label .. "Desc"], y,
+                        function() return settings[key] end, function(value) set(key, value) end)
+                    DependsOn(checkbox, ReminderBlocked)
+                end
+                _, y = CreateSectionHeader(remindersContent, L["SectionReminderAppearance"], y)
+                local iconCheckbox
+                iconCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderShowIcon"], nil, y,
+                    function() return settings.showIcon end, function(value) set("showIcon", value) end)
+                DependsOn(iconCheckbox, ReminderBlocked)
+                if timed then
+                    local timeCheckbox
+                    timeCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderShowTime"], nil, y,
+                        function() return settings.showTime end, function(value) set("showTime", value) end)
+                    DependsOn(timeCheckbox, function()
+                        return ReminderBlocked() or (settings.warningSeconds <= 0 and warningOff or nil)
+                    end)
+                end
             end
             y = y - 6
             local reminderScaleSlider
@@ -3172,21 +3279,26 @@ function iST:CreateOptionsPanel()
                 function() iST:ResetReminderPosition(reminderKind) end),
                 ReminderBlocked)
             remindersContent:SetHeight(math.abs(y) + 60)
+            if generic then genericY = y - 56 end
         end
     end
 
     -- Keep every sound trigger and selection together.
     do
+        local genericY = -10
         for soundIndex, kind in ipairs(iST.ReminderKinds) do
-            local soundsContent, y = soundContents[kind], -10
+            local generic = iST.GenericReminderKinds[kind]
+            local soundsContent, y = soundContents[kind], generic and genericY or -10
             local settings = iSTSettings.reminders[kind]
-            local reminderOff = L["SettingsEnableReminder"]:format(iST:GetReminderTitle(kind))
+            local title = iST:GetReminderTitle(kind)
+            local timed = kind ~= "AURA" and kind ~= "WELL_RESTED"
+            local reminderOff = L["SettingsEnableReminder"]:format(title)
             local warningOff = L["SettingsReminderNeedsWarningTime"]:format(L["ReminderThreshold"])
             local function ReminderSoundBlocked()
                 if not settings.enabled then return reminderOff end
             end
-            _, y = CreateSectionHeader(soundsContent, iST:GetReminderTitle(kind), y)
-            if kind ~= "AURA" then
+            _, y = CreateSectionHeader(soundsContent, title, y)
+            if timed then
                 local expiringCheckbox
                 expiringCheckbox, y = CreateSettingsCheckbox(soundsContent, L["ReminderSoundExpiring"], nil, y,
                     function() return settings.soundExpiring end,
@@ -3209,7 +3321,7 @@ function iST:CreateOptionsPanel()
             DependsOn(reminderSoundDropdown, function()
                 if not settings.enabled then return reminderOff end
                 if settings.soundMissing then return end
-                if kind ~= "AURA" then
+                if timed then
                     if settings.soundExpiring then
                         return settings.warningSeconds <= 0 and warningOff or nil
                     elseif settings.warningSeconds > 0 then
@@ -3219,6 +3331,7 @@ function iST:CreateOptionsPanel()
                 return L["SettingsEnableOption"]:format(L["ReminderSoundMissing"])
             end)
             soundsContent:SetHeight(math.abs(y) + 10)
+            if generic then genericY = y - 12 end
         end
     end
 
@@ -3610,8 +3723,7 @@ function iST:CreateOptionsPanel()
           getFrame = function()
               local aceAddon = LibStub("AceAddon-3.0", true)
               local addon = aceAddon and aceAddon:GetAddon("iRCGuildConnect", true)
-              if addon and addon.MainUI then
-                  addon.MainUI:Open()
+              if addon and addon.MainUI and addon.MainUI:Open() ~= false then
                   return addon.MainUI.frame
               end
           end },
@@ -3696,6 +3808,10 @@ function iST:CreateOptionsPanel()
 
     settingsFrame:Hide()
     self.SettingsFrame = settingsFrame
+    settingsFrame:HookScript("OnShow", function()
+        if self.QuickMacroFrame then self.QuickMacroFrame:Hide() end
+        CloseOtherAddonMenus()
+    end)
 end
 
 -- Update this version and its highlights together for the next release
@@ -3897,14 +4013,6 @@ function iST:MaybeShowWhatsNew()
     self:OpenWhatsNew()
 end
 
--- Keep the related settings windows from overlapping when opening iST.
-local function CloseOtherAddonSettings()
-    local iWRFrame = _G.iWR and _G.iWR.SettingsFrame
-    if iWRFrame and iWRFrame:IsShown() then iWRFrame:Hide() end
-    local iNIFFrame = _G["iNIFSettingsFrame"]
-    if iNIFFrame and iNIFFrame:IsShown() then iNIFFrame:Hide() end
-end
-
 function iST:CreateQuickMacroPanel()
     if self.QuickMacroFrame then return end
     local frame = CreateFrame("Frame", "iSTQuickMacroFrame", UIParent, BACKDROP_TEMPLATE)
@@ -4028,6 +4136,7 @@ function iST:CreateQuickMacroPanel()
     macros:SetHeight(30)
     frame:SetHeight(-macroY + 43)
     frame:SetScript("OnShow", function()
+        CloseOtherAddonMenus()
         for _, dropdown in ipairs({ fromDropdown, intoDropdown, fromTarget, intoTarget }) do
             dropdown:Refresh()
         end
@@ -4049,7 +4158,6 @@ function iST:QuickMacroToggle()
     if not self.QuickMacroFrame then self:CreateQuickMacroPanel() end
     if not self.QuickMacroFrame then return end
     if self.SettingsFrame then self.SettingsFrame:Hide() end
-    CloseOtherAddonSettings()
     self.QuickMacroFrame:Show()
 end
 
@@ -4060,12 +4168,10 @@ function iST:SettingsToggle()
     elseif CombatLocked() then
         return
     elseif self.SettingsFrame then
-        CloseOtherAddonSettings()
         self.SettingsFrame:Show()
     else
         self:CreateOptionsPanel()
         if self.SettingsFrame then
-            CloseOtherAddonSettings()
             self.SettingsFrame:Show()
         end
     end
@@ -4078,7 +4184,6 @@ function iST:SettingsOpen()
         self:CreateOptionsPanel()
     end
     if self.SettingsFrame then
-        CloseOtherAddonSettings()
         self.SettingsFrame:Show()
     end
 end
