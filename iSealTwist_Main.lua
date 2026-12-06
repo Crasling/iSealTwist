@@ -251,10 +251,6 @@ iST.SWING_RESET_SPELLS = {
     [5588]  = "Hammer of Justice", -- Rank 2
     [5589]  = "Hammer of Justice", -- Rank 3
     [10308] = "Hammer of Justice", -- Rank 4
-    -- Hammer of Wrath
-    [24275] = "Hammer of Wrath", -- Rank 1
-    [24274] = "Hammer of Wrath", -- Rank 2
-    [24239] = "Hammer of Wrath", -- Rank 3
     -- Holy Light
     [635]   = "Holy Light", -- Rank 1
     [639]   = "Holy Light", -- Rank 2
@@ -272,6 +268,16 @@ iST.SWING_RESET_SPELLS = {
     [19941] = "Flash of Light", -- Rank 4
     [19942] = "Flash of Light", -- Rank 5
     [19943] = "Flash of Light", -- Rank 6
+}
+
+-- Instant versions can share the same spell ID. Reset only after a cast that started.
+local castTimeSwingResetSpells = {
+    [2878] = "Turn Undead", -- Rank 1
+    [5627] = "Turn Undead", -- Rank 2
+    [10326] = "Turn Undead", -- Rank 3
+    [24275] = "Hammer of Wrath", -- Rank 1
+    [24274] = "Hammer of Wrath", -- Rank 2
+    [24239] = "Hammer of Wrath", -- Rank 3
 }
 
 -- Runtime state is rebuilt on reload; only iSTSettings is saved.
@@ -318,6 +324,7 @@ iST.SettingsDefault = {
     showSealTimer = true,
     showEchoTimer = false,
     showNameplateEcho = false,
+    showNameplateEchoTimer = true,
     nameplateEchoGlow = true,
     nameplateEchoStyle = "DOTS",
     nameplateEchoScale = 1,
@@ -352,11 +359,19 @@ iST.SettingsDefault = {
     stackBubbleStyle = "SEAL_ICONS",
     showStackBarColor = false,
     showStackSwordImages = false,
+    showEchoSideLines = false,
+    echoSideLineStyle = "CRESCENT",
+    echoSideLineHeight = 120,
+    echoSideLineColor = { r = 1, g = 0.70, b = 0.26, a = 0.9 },
     swordFrameStyle = "Original",
     showVerticalSword = false,
     verticalSwordOrientation = "VERTICAL",
     verticalSwordVisibility = "ALWAYS",
     verticalSwordMode = "SHARED",
+    separateSwordPositions = false,
+    showInactiveSword = false,
+    verticalSwordFlip = false,
+    verticalSwordSecondFlip = false,
     verticalSwordStyle = "Ashbringer_Forged",
     verticalSwordSecondStyle = "Frostmourne_Forged",
     verticalSwordHeight = 176,
@@ -494,6 +509,7 @@ function iST:InitializeSettings()
     iSTSettings.worldEchoCueColor = nil
     iSTSettings.worldEchoCuePoint = nil
     iSTSettings.swordFrameStyle = self:NormalizeSwordStyle(iSTSettings.swordFrameStyle)
+    iSTSettings.echoSideLineStyle = self:NormalizeEchoSideLineStyle(iSTSettings.echoSideLineStyle)
     self:NormalizeVerticalSwordSettings(iSTSettings)
     local swordOpacity = tonumber(iSTSettings.verticalSwordOpacity) or self.SettingsDefault.verticalSwordOpacity
     iSTSettings.verticalSwordOpacity = math.floor(math.max(0, math.min(100, swordOpacity)) + 0.5)
@@ -803,8 +819,14 @@ function iST:UpdateMoveOutlines()
         if iSTSettings.showStackCounter and bar.stackCountFrame then
             wanted[bar.stackCountFrame] = true
         end
+        for _, line in pairs(self.EchoSideLines or {}) do
+            if line.preview:IsShown() then wanted[line] = true end
+        end
         if iSTSettings.showVerticalSword and self.VerticalSwordFrame then
             wanted[self.VerticalSwordFrame] = true
+            if self.SecondVerticalSwordFrame and self.SecondVerticalSwordFrame.preview then
+                wanted[self.SecondVerticalSwordFrame] = true
+            end
         end
         if iSTSettings.showCenterSwitchText and self.CenterSwitchFrame then
             wanted[self.CenterSwitchFrame] = true
@@ -1746,7 +1768,7 @@ function iST:ResetSwingTimer(swingDuration, isMeleeAttack, spellID, sourceEvent)
     self.State.WeaponSpeed = speed
     self.State.LastSwingTime = now
     self.State.NextSwingTime = now + speed
-    local resetName = not IsSecret(spellID) and self.SWING_RESET_SPELLS[spellID] or nil
+    local resetName = not IsSecret(spellID) and (self.SWING_RESET_SPELLS[spellID] or castTimeSwingResetSpells[spellID])
     debugTimerReset("Weapon swing timer reset", spellID, sourceEvent, previousRemaining, speed,
         isMeleeAttack and "Main-hand auto attack" or resetName or "Timer update")
     if self.State.TestMode then
@@ -2422,9 +2444,14 @@ function iST:UpdateMoveSurfaceMouse()
             pcall(frame.EnableMouse, frame, moving and settings ~= nil and settings.enabled == true)
         end
     end
+    for _, line in pairs(self.EchoSideLines or {}) do
+        line:EnableMouse(moving and line.preview:IsShown())
+    end
     if self.VerticalSwordFrame then
-        local handle = self.VerticalSwordFrame.handle
-        handle:EnableMouse(moving and iSTSettings.showVerticalSword == true)
+        self.VerticalSwordFrame.handle:EnableMouse(moving and self.VerticalSwordFrame.preview == true)
+    end
+    if self.SecondVerticalSwordFrame then
+        self.SecondVerticalSwordFrame.handle:EnableMouse(moving and self.SecondVerticalSwordFrame.preview == true)
     end
     if not moving then
         local center = self.CenterSwitchFrame
@@ -2861,6 +2888,7 @@ end
 -- Game events
 local eventFrame = CreateFrame("Frame")
 local playerAuraEventsFiltered = false
+local pendingSwingResetCast
 
 local function OnEvent(self, event, ...)
     if event == "ADDON_LOADED" then
@@ -2882,6 +2910,7 @@ local function OnEvent(self, event, ...)
     end
 
     if event == "PLAYER_ENTERING_WORLD" then
+        pendingSwingResetCast = nil
         local combat = InCombatLockdown and InCombatLockdown()
         if not IsSecret(combat) then
             iST.State.InCombat = combat == true
@@ -3006,6 +3035,7 @@ local function OnEvent(self, event, ...)
     end
 
     if event == "PLAYER_DEAD" then
+        pendingSwingResetCast = nil
         iST:CancelWrathAuraChecks()
         iST:CancelPendingWrathHits()
         iST.State.ParryTimingCheck = nil
@@ -3033,6 +3063,18 @@ local function OnEvent(self, event, ...)
         return
     end
 
+    if event == "UNIT_SPELLCAST_START" then
+        local unit, castGUID, spellID = ...
+        if not IsSecret(unit) and unit == "player" then
+            pendingSwingResetCast = nil
+            if not IsSecret(spellID) and castTimeSwingResetSpells[spellID]
+                and not IsSecret(castGUID) and type(castGUID) == "string" and castGUID ~= "" then
+                pendingSwingResetCast = { spellID = spellID, guid = castGUID }
+            end
+        end
+        return
+    end
+
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, castGUID, spellID = ...
         if not IsSecret(unit) and unit == "player" then
@@ -3044,11 +3086,14 @@ local function OnEvent(self, event, ...)
                 iST:SetCurrentSeal(sealSpellID, nil, "UNIT_SPELLCAST_SUCCEEDED")
             end
 
-            -- Only the spell-ID field identifies the cast. Other numeric
-            -- fields, such as the cast-bar ID, must never reset the timer.
+            -- The spell ID selects the reset rule, and the cast GUID pairs the events.
             local resetSpellID = not IsSecret(spellID) and type(spellID) == "number" and spellID or nil
-            if resetSpellID and iST.SWING_RESET_SPELLS[resetSpellID] then
-                iST:ResetSwingTimer(nil, false, resetSpellID, "UNIT_SPELLCAST_SUCCEEDED")
+            local cast = pendingSwingResetCast
+            local completedTimedCast = cast and cast.spellID == resetSpellID
+                and not IsSecret(castGUID) and cast.guid == castGUID
+            if completedTimedCast then pendingSwingResetCast = nil end
+            if completedTimedCast or iST.SWING_RESET_SPELLS[resetSpellID] then
+                iST:ResetSwingTimer(nil, false, resetSpellID, event)
             end
         end
         return
@@ -3085,6 +3130,7 @@ for _, eventName in ipairs({
     "UPDATE_MACROS",
     "UNIT_AURA",
     "UNIT_ATTACK_SPEED",
+    "UNIT_SPELLCAST_START",
     "UNIT_SPELLCAST_SUCCEEDED",
     "PLAYER_TALENT_UPDATE",
     "TRAIT_CONFIG_UPDATED",
@@ -3093,11 +3139,14 @@ for _, eventName in ipairs({
     "PLAYER_SPECIALIZATION_CHANGED",
 }) do
     if C_EventUtils.IsEventValid(eventName) then
-        if eventName == "UNIT_AURA" and type(eventFrame.RegisterUnitEvent) == "function" then
-            local ok, registered = pcall(eventFrame.RegisterUnitEvent, eventFrame, eventName, "player")
-            playerAuraEventsFiltered = ok and registered == true
+        local registered = false
+        if (eventName == "UNIT_AURA" or eventName == "UNIT_SPELLCAST_START")
+            and type(eventFrame.RegisterUnitEvent) == "function" then
+            local ok, result = pcall(eventFrame.RegisterUnitEvent, eventFrame, eventName, "player")
+            registered = ok and result == true
+            if eventName == "UNIT_AURA" then playerAuraEventsFiltered = registered end
         end
-        if eventName ~= "UNIT_AURA" or not playerAuraEventsFiltered then eventFrame:RegisterEvent(eventName) end
+        if not registered then eventFrame:RegisterEvent(eventName) end
     end
 end
 

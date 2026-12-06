@@ -13,10 +13,15 @@ local POSITION_TEMPLATES = {
     echoTimerPoint = { 0, 0 },
     stackCountPoint = { 0, 0 },
     verticalSwordPoint = { 0, 0 },
+    echoSideLineLeftPoint = { 0, 0 },
+    echoSideLineRightPoint = { 0, 0 },
+    verticalSwordSeal1Point = { 0, 0 },
+    verticalSwordSeal2Point = { 0, 0 },
 }
 local ANCHORS = { CENTER = true, TOP = true, BOTTOM = true, LEFT = true, RIGHT = true,
     TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
 local NUMBER_LIMITS = {
+    echoSideLineHeight = { 60, 240 },
     barWidth = { 100, 500 }, barHeight = { 15, 50 }, sealIconSize = { 16, 64 },
     swingTextSize = { 8, 28 }, stackCounterTextSize = { 10, 50 },
     wrathCircleSize = { 10, 50 }, playerPipSize = { 10, 50 },
@@ -107,6 +112,7 @@ local function CleanSnapshot(data, requireValues)
         end
     end
     clean.swordFrameStyle = iST:NormalizeSwordStyle(clean.swordFrameStyle)
+    clean.echoSideLineStyle = iST:NormalizeEchoSideLineStyle(clean.echoSideLineStyle)
     iST:NormalizeVerticalSwordSettings(clean)
     for key in pairs(POSITION_TEMPLATES) do
         local point = clean[key]
@@ -594,6 +600,7 @@ function iST:ApplyStarterProfile(key)
     snapshot.showSwingBar = true
     snapshot.showStackBarColor = false
     snapshot.showVerticalSword = false
+    snapshot.showEchoSideLines = false
     snapshot.showPlayerWrathBubbles = false
     snapshot.showNameplateEcho = false
     snapshot.showSealIcon = true

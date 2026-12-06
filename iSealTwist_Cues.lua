@@ -23,14 +23,18 @@ local function NativeContainerReady()
 end
 iST.EnsureNativeAuraContainer = NativeContainerReady
 
-function iST:AddEchoPresenceGroup(container, anchor, width)
+local function EchoPresenceFilter(seal)
     local spellIDs = {}
-    for _, spell in ipairs(self.WrathEchoSpells) do
-        spellIDs[spell.id] = true
+    for _, spell in ipairs(iST.WrathEchoSpells) do
+        if not seal or spell.seal == seal then spellIDs[spell.id] = true end
     end
+    return { includeSpellIDs = spellIDs }
+end
+
+function iST:AddEchoPresenceGroup(container, anchor, width, seal)
     container:SetPoint("TOPLEFT", anchor, "TOP", -width / 2, 0)
     container:AddAuraGroup("activeEcho", "HELPFUL", {
-        candidateFilters = { includeSpellIDs = spellIDs },
+        candidateFilters = EchoPresenceFilter(seal),
         maxFrameCount = 1,
         layout = { elementWidth = width + 1, elementHeight = 1 },
         initializeFrame = function(button)
@@ -302,7 +306,8 @@ function iST:ApplyWrathCircleSize()
     self.State.PendingWrathCircleSize = nil
 end
 
-local function StackSpellFilter(slot)
+local function StackSpellFilter(slot, seal)
+    if seal and seal ~= slot.seal then return { includeSpellIDs = {} } end
     return { includeSpellIDs = { [slot.spellID] = true } }
 end
 
@@ -732,8 +737,13 @@ function iST:UpdateEchoTimerDisplay()
     pcall(host.Show, host)
 end
 
-local function SizeNameplatePipRow(row, size)
+local function SizeNameplatePipRow(row, size, showTimer)
     local step = size + 4
+    row.icon:SetShown(showTimer)
+    row.ring:SetShown(showTimer)
+    row.progress:ClearAllPoints()
+    if showTimer then row.progress:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+    else row.progress:SetPoint("CENTER", row.button, "CENTER") end
     row.progress:SetSize(step * 3, size)
     for index = 1, 3 do
         local x = (index - 1) * step
@@ -816,7 +826,6 @@ function iST:UpdateNameplateEchoDisplay()
                         assert(type(button.SetDurationCooldown) == "function", "native Echo duration ring is unavailable")
                         button:SetDurationCooldown(cooldown)
                         local progress = CreateFrame("StatusBar", nil, button)
-                        progress:SetPoint("LEFT", icon, "RIGHT", 8, 0)
                         progress:SetSize(66, 18)
                         progress:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
                         progress:SetAlpha(0)
@@ -827,7 +836,8 @@ function iST:UpdateNameplateEchoDisplay()
                         clip:SetPoint("BOTTOMRIGHT", progress:GetStatusBarTexture(), "BOTTOMRIGHT")
                         local color = iSTSettings.nameplateEchoColor
                         local iconStyle = iSTSettings.nameplateEchoStyle == "SEAL_ICONS"
-                        local row = { progress = progress, glows = {}, dots = {}, sealPips = {} }
+                        local row = { button = button, icon = icon, ring = ringLayer,
+                            progress = progress, glows = {}, dots = {}, sealPips = {} }
                         host.pipRows[#host.pipRows + 1] = row
                         for index = 1, 3 do
                             local glow = clip:CreateTexture(nil, "ARTWORK")
@@ -862,7 +872,7 @@ function iST:UpdateNameplateEchoDisplay()
                             row.sealPips[index] = sealPip
                         end
                         SizeNameplatePipRow(row, math.max(10, math.min(40,
-                            tonumber(iSTSettings.nameplateEchoPipSize) or 18)))
+                            tonumber(iSTSettings.nameplateEchoPipSize) or 18)), iSTSettings.showNameplateEchoTimer ~= false)
                         assert(type(button.SetApplicationBar) == "function", "native aura stack bar is unavailable")
                         button:SetApplicationBar(progress, { maxApplications = 3 })
                     end,
@@ -919,12 +929,14 @@ function iST:UpdateNameplateEchoDisplay()
     end
     if not CombatLocked() then
         local pipSize = math.max(10, math.min(40, tonumber(iSTSettings.nameplateEchoPipSize) or 18))
-        if frame.pipSize ~= pipSize then
+        local showTimer = iSTSettings.showNameplateEchoTimer ~= false
+        if frame.pipSize ~= pipSize or frame.showTimer ~= showTimer then
             local resized = pcall(function()
-                frame:SetSize(26 + (pipSize + 4) * 3, math.max(26, pipSize + 4))
-                for _, row in ipairs(frame.pipRows) do SizeNameplatePipRow(row, pipSize) end
+                frame:SetSize((showTimer and 26 or 0) + (pipSize + 4) * 3,
+                    math.max(showTimer and 26 or 0, pipSize + 4))
+                for _, row in ipairs(frame.pipRows) do SizeNameplatePipRow(row, pipSize, showTimer) end
             end)
-            if resized then frame.pipSize = pipSize end
+            if resized then frame.pipSize, frame.showTimer = pipSize, showTimer end
         end
         local color = iSTSettings.nameplateEchoColor
         local iconStyle = iSTSettings.nameplateEchoStyle == "SEAL_ICONS"
@@ -1395,7 +1407,7 @@ local function BuildStageContainer(parent, host, build, initialize)
                 spellID = spell.id, seal = spell.seal, stage = stage }
             frame.slotInfos[#frame.slotInfos + 1] = slot
             frame:AddAuraSlot(slot.key, "HELPFUL", {
-                candidateFilters = StackSpellFilter(slot),
+                candidateFilters = StackSpellFilter(slot, host.sealFilter),
                 initializeFrame = function(button)
                     local clip, gate = CreateStageButton(button, host, slot.stage)
                     local row = build(clip, slot.stage, slot.seal, gate)
@@ -1604,12 +1616,422 @@ function iST:UpdateNativeStageVisuals()
     end
 end
 
+local ECHO_PHASE_CLIP_WIDTH = 320
+local ECHO_PHASE_MARKER = string.rep("W", 16)
+
+local function BindEchoPhaseThreshold(frame, row, target)
+    local gate = row.phaseGate
+    if not gate then
+        gate = row.button:CreateFontString(nil, "BACKGROUND")
+        gate:SetFont(STANDARD_TEXT_FONT, 64, "")
+        gate:SetWordWrap(false)
+        gate:SetWidth(0)
+        gate:SetPoint("LEFT", frame, "CENTER", -ECHO_PHASE_CLIP_WIDTH / 2, 0)
+        gate:SetAlpha(0)
+        -- Measure the marker before WoW binds it to the aura count.
+        gate:SetText(ECHO_PHASE_MARKER)
+        local width = gate:GetStringWidth()
+        assert(width >= ECHO_PHASE_CLIP_WIDTH, "Echo phase marker is too narrow")
+        gate:SetText("")
+        row.phaseOffset = -width
+        row.phaseGate = gate
+    end
+    local points = { { threshold = 0, format = "" } }
+    if target > 1 then points[#points + 1] = { threshold = 1, format = ECHO_PHASE_MARKER } end
+    points[#points + 1] = { threshold = target, format = ECHO_PHASE_MARKER:rep(2) }
+    local formatter = C_StringUtil.CreateNumericRuleFormatter()
+    formatter:SetBreakpoints(points)
+    row.button:SetApplicationCount(gate, { formatter = formatter })
+    row.phaseTarget = target
+end
+
+local function CreateEchoPhaseClip(parent, frame, row, phase)
+    -- The native marker reveals the artwork as the aura reaches its target.
+    local gate = row.phaseGate
+    local clip = CreateFrame("Frame", nil, parent, "DisableUntrustedLayoutScriptsTemplate")
+    clip:SetClipsChildren(true)
+    clip:EnableMouse(false)
+    if phase == "BUILDING" then
+        clip:SetPoint("LEFT", gate, "RIGHT", row.phaseOffset, 0)
+        clip:SetWidth(ECHO_PHASE_CLIP_WIDTH)
+    else
+        local offset = phase == "READY" and row.phaseOffset or 0
+        clip:SetPoint("LEFT", gate, "LEFT", offset, 0)
+        clip:SetPoint("RIGHT", gate, "RIGHT", offset, 0)
+    end
+    clip:SetPoint("TOP", frame, "TOP")
+    clip:SetPoint("BOTTOM", frame, "BOTTOM")
+    return clip
+end
+
+local ECHO_SIDE_LINES = {
+    { point = "echoSideLineLeftPoint", x = -138 },
+    { point = "echoSideLineRightPoint", x = 138, mirrored = true },
+}
+local ECHO_SIDE_ART = {
+    CRESCENT = iST.AddonPath .. "Images\\Cues\\Echo_Side_Crescent.tga",
+    RUNIC = iST.AddonPath .. "Images\\Cues\\Echo_Side_Runic.tga",
+    BLADE = iST.AddonPath .. "Images\\Cues\\Echo_Side_Blade.tga",
+}
+local ECHO_SIDE_SWITCH = { r = 1, g = 0.11, b = 0.08 }
+local ECHO_SIDE_ATTACK = { r = 0.24, g = 1, b = 0.31 }
+local ECHO_SIDE_BAR_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
+
+function iST:NormalizeEchoSideLineStyle(style)
+    if style == "STRAIGHT" or ECHO_SIDE_ART[style] then return style end
+    return self.SettingsDefault.echoSideLineStyle
+end
+
+local function EchoSideLineWidth(height, style)
+    return ECHO_SIDE_ART[style] and (height - 4) / 4 + 10 or 15
+end
+
+local function CreateEchoSideLineFill(parent, bar)
+    local clip = CreateFrame("Frame", nil, parent, "DisableUntrustedLayoutScriptsTemplate")
+    clip:EnableMouse(false)
+    clip:SetClipsChildren(true)
+    clip:SetPoint("TOPLEFT", bar.fill, "TOPLEFT")
+    clip:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT")
+    local fill = clip:CreateTexture(nil, "OVERLAY")
+    fill:SetAllPoints(bar)
+    return fill
+end
+
+local function CreateEchoSideLineBar(parent, mirrored)
+    local bar = CreateFrame("StatusBar", nil, parent)
+    bar:SetPoint("TOPLEFT", parent, "TOPLEFT", 5, -2)
+    bar:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -5, 2)
+    bar:SetOrientation("VERTICAL")
+    bar:SetStatusBarTexture(ECHO_SIDE_BAR_TEXTURE)
+    bar:EnableMouse(false)
+
+    bar.fill = bar:GetStatusBarTexture()
+    bar.fill:SetAlpha(0)
+    bar.track = bar:CreateTexture(nil, "BACKGROUND")
+    bar.artTrack = bar:CreateTexture(nil, "BACKGROUND")
+    bar.track:SetPoint("TOPLEFT", bar, "TOPLEFT", -1, 1)
+    bar.track:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 1, -1)
+    bar.track:SetColorTexture(0.12, 0.08, 0.04, 0.82)
+    bar.artTrack:SetAllPoints(bar)
+
+    bar.mirrored = mirrored
+    bar.dividers = {}
+    local dividerLayer = CreateFrame("Frame", nil, bar)
+    dividerLayer:SetAllPoints(bar)
+    dividerLayer:SetFrameLevel(bar:GetFrameLevel() + 10)
+    dividerLayer:EnableMouse(false)
+    for index = 1, 2 do
+        local divider = dividerLayer:CreateTexture(nil, "OVERLAY")
+        divider:SetSize(5, 1)
+        divider:SetColorTexture(0.10, 0.06, 0.03, 0.9)
+        bar.dividers[index] = divider
+    end
+    return bar
+end
+
+local function StyleEchoSideLineFill(fill, asset, mirrored, color, alpha)
+    fill:SetTexture(asset or ECHO_SIDE_BAR_TEXTURE)
+    fill:SetTexCoord(asset and mirrored and 1 or 0, asset and mirrored and 0 or 1, 0, 1)
+    fill:SetVertexColor(color.r, color.g, color.b, alpha)
+end
+
+local function StyleEchoSideLine(bar, height, color, style)
+    local asset = ECHO_SIDE_ART[style]
+    local alpha = color.a or 1
+    bar.track:SetShown(not asset)
+    bar.artTrack:SetShown(asset ~= nil)
+    if asset then
+        local left, right = bar.mirrored and 1 or 0, bar.mirrored and 0 or 1
+        bar.artTrack:SetTexture(asset)
+        bar.artTrack:SetTexCoord(left, right, 0, 1)
+        bar.artTrack:SetVertexColor(color.r * 0.55, color.g * 0.55, color.b * 0.55, alpha * 0.55)
+    end
+    StyleEchoSideLineFill(bar.art, asset, bar.mirrored, color, alpha)
+    if bar.switchArt then
+        StyleEchoSideLineFill(bar.switchArt, asset, bar.mirrored, ECHO_SIDE_SWITCH, alpha)
+        StyleEchoSideLineFill(bar.attackArt, asset, bar.mirrored, ECHO_SIDE_ATTACK, alpha)
+    end
+    for index, divider in ipairs(bar.dividers) do
+        divider:ClearAllPoints()
+        divider:SetPoint("CENTER", bar, "BOTTOM", 0, (height - 4) * index / 3)
+        divider:SetShown(not asset)
+    end
+end
+
+function iST:CreateEchoSideLineSample(parent)
+    local samples = {}
+    for index, side in ipairs(ECHO_SIDE_LINES) do
+        local anchor = CreateFrame("Frame", nil, parent)
+        anchor:SetPoint("CENTER", parent, "CENTER", side.mirrored and 28 or -28, -10)
+        anchor:EnableMouse(false)
+        local bar = CreateEchoSideLineBar(anchor, side.mirrored)
+        bar.art = CreateEchoSideLineFill(bar, bar)
+        bar:SetMinMaxValues(0, 3)
+        bar:SetValue(2)
+        samples[index] = { anchor = anchor, bar = bar }
+    end
+    return function()
+        local height = 88
+        local style = self:NormalizeEchoSideLineStyle(iSTSettings.echoSideLineStyle)
+        for _, sample in ipairs(samples) do
+            sample.anchor:SetSize(EchoSideLineWidth(height, style), height)
+            StyleEchoSideLine(sample.bar, height, iSTSettings.echoSideLineColor, style)
+        end
+    end
+end
+
+local function AnchorEchoDisplay(frame, key, defaultX)
+    local point = iSTSettings[key]
+    if frame.positionKey == key and frame.position == point then return end
+    frame:ClearAllPoints()
+    frame:SetPoint("CENTER", UIParent, "CENTER", point and point[1] or defaultX, point and point[2] or 0)
+    frame.positionKey, frame.position = key, point
+end
+
+local function FinishEchoDrag(frame, save)
+    if not frame.isDragging then return end
+    local guides = iST.MoveGuides
+    local moving = guides and guides.movingFrame == frame
+    frame.isDragging = nil
+    if moving then iST:EndMoveGuides(frame) end
+    if not (moving and save) then
+        -- Reapply the saved position after a cancelled drag.
+        frame.positionKey = nil
+        return
+    end
+    local _, _, _, x, y = frame:GetPoint()
+    local position = { x, y }
+    iSTSettings[frame.positionKey], frame.position = position, position
+end
+
+local function MakeEchoDisplayDraggable(frame, handle, refresh)
+    handle:RegisterForDrag("LeftButton")
+    handle:SetScript("OnDragStart", function()
+        if not iST:IsLayoutUnlocked() then return end
+        iST:BeginMoveGuides(frame)
+        frame.isDragging = iST.MoveGuides and iST.MoveGuides.movingFrame == frame
+    end)
+    handle:SetScript("OnDragStop", function()
+        FinishEchoDrag(frame, iST:IsLayoutUnlocked())
+    end)
+    handle:SetScript("OnMouseUp", function(_, button)
+        if button == "RightButton" and frame.positionKey and iST:CanResetMovePosition(frame) then
+            iSTSettings[frame.positionKey] = nil
+            refresh(iST, iST.State.PreviewStacks)
+        end
+    end)
+end
+
+local function CreateEchoSideLine(side)
+    local frame = CreateFrame("Frame", nil, UIParent)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetClampedToScreen(true)
+    frame:EnableMouse(false)
+    frame:Hide()
+    MakeEchoDisplayDraggable(frame, frame, iST.UpdateEchoSideLines)
+    frame.preview = CreateEchoSideLineBar(frame, side.mirrored)
+    frame.preview.art = CreateEchoSideLineFill(frame.preview, frame.preview)
+    frame.preview:SetMinMaxValues(0, 3)
+    frame.preview:Hide()
+    frame.liveLayer = CreateFrame("Frame", nil, frame)
+    -- Keep the live size until its aura artwork can be restyled safely.
+    frame.liveLayer:SetPoint("CENTER", frame, "CENTER")
+    frame.liveLayer:EnableMouse(false)
+    frame.liveLayer:Hide()
+    return frame
+end
+
+local function CreateEchoSideLinePhaseLayer(parent, row, alpha)
+    -- Fade a plain frame so changing Seals leaves the aura button alone.
+    local layer = CreateFrame("Frame", nil, parent)
+    layer:SetAllPoints(parent)
+    layer:SetFrameLevel(row.bar:GetFrameLevel() + 3)
+    layer:EnableMouse(false)
+    layer:SetAlpha(alpha)
+    local clip = CreateEchoPhaseClip(layer, parent, row, "READY")
+    return layer, CreateEchoSideLineFill(clip, row.bar)
+end
+
+local function BuildNativeEchoSideLine(frame, side, height, color, style)
+    local layer = frame.liveLayer
+    local container = CreateFrame("AuraContainer", nil, layer, "CustomAuraContainerTemplate")
+    container:SetPoint("CENTER", layer, "CENTER")
+    container:EnableMouse(false)
+    container:SetUnit("player")
+    local rows = {}
+    for _, spell in ipairs(iST.WrathEchoSpells) do
+        local seal = spell.seal
+        container:AddAuraSlot("echo" .. spell.id, "HELPFUL", {
+            candidateFilters = { includeSpellIDs = { [spell.id] = true } },
+            initializeFrame = function(button)
+                button:SetAllPoints(layer)
+                button:EnableMouse(false)
+                local bar = CreateEchoSideLineBar(button, side.mirrored)
+                local row = { button = button, bar = bar, seal = seal }
+                local building = bar
+                if C_StringUtil and C_StringUtil.CreateNumericRuleFormatter
+                    and pcall(BindEchoPhaseThreshold, layer, row, iST:GetTwistStackTarget(seal)) then
+                    building = CreateEchoPhaseClip(bar, layer, row, "BUILDING")
+                    row.switchLayer, bar.switchArt = CreateEchoSideLinePhaseLayer(layer, row, 1)
+                    row.attackLayer, bar.attackArt = CreateEchoSideLinePhaseLayer(layer, row, 0)
+                    row.phase = true
+                end
+                bar.art = CreateEchoSideLineFill(building, bar)
+                StyleEchoSideLine(bar, height, color, style)
+                button:SetApplicationBar(bar, {
+                    minApplications = 0,
+                    maxApplications = 3,
+                    interpolation = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut,
+                })
+                rows[#rows + 1] = row
+                frame.phaseValid = nil
+            end,
+        })
+    end
+    container:SetEnabled(true)
+    return rows
+end
+
+local function SetEchoSideLinePhase(row, switch)
+    local shown = switch and row.switchLayer or row.attackLayer
+    local hidden = switch and row.attackLayer or row.switchLayer
+    shown:SetAlpha(1)
+    hidden:SetAlpha(0)
+    row.phase = switch
+end
+
+local function UpdateEchoSideLinePhase(frame, locked)
+    local current, cast = iST.State.CurrentSealName, iST.State.WrathLastSealCastName
+    if issecretvalue and (issecretvalue(current) or issecretvalue(cast)) then return end
+    if frame.phaseValid and frame.phaseSeal == current and frame.phaseCast == cast and frame.phaseLocked == locked then return end
+    for _, row in ipairs(frame.liveRows) do
+        if row.switchLayer then
+            local switch = iST:IsEchoSwitchPhase(row.seal)
+            if switch ~= nil and row.phase ~= switch then pcall(SetEchoSideLinePhase, row, switch) end
+        end
+    end
+    frame.phaseValid, frame.phaseSeal, frame.phaseCast, frame.phaseLocked = true, current, cast, locked
+end
+
+local function RefreshEchoSideLineStyle(frame, height, color, style, width)
+    for _, row in ipairs(frame.liveRows) do
+        local target = iST:GetTwistStackTarget(row.seal)
+        if row.switchLayer and target ~= row.phaseTarget then BindEchoPhaseThreshold(frame.liveLayer, row, target) end
+        if frame.liveStyleDirty then StyleEchoSideLine(row.bar, height, color, style) end
+    end
+    if frame.liveStyleDirty then
+        frame.liveLayer:SetSize(width, height)
+        frame.liveStyleDirty = nil
+    end
+end
+
+local function StyleEchoSideLinePreview(self, frame, count)
+    local color = iSTSettings.echoSideLineColor
+    local seal = frame.previewEchoSeal or iSTSettings.twistFromSeal
+    local switch = self:IsEchoSwitchPhase(seal)
+    if not self.State.EditMode and count >= self:GetTwistStackTarget(seal) and switch ~= nil then
+        local statusColor = switch and ECHO_SIDE_SWITCH or ECHO_SIDE_ATTACK
+        frame.preview.art:SetVertexColor(statusColor.r, statusColor.g, statusColor.b, color.a or 1)
+    else
+        frame.preview.art:SetVertexColor(color.r, color.g, color.b, color.a or 1)
+    end
+end
+
+function iST:UpdateEchoSideLines(count)
+    local selected = iSTSettings.showEchoSideLines == true and self:ShouldShowBar()
+    local lines = self.EchoSideLines
+    if not selected and not lines then return end
+    local locked = CombatLocked()
+    local tracking = selected and self:IsWrathTrackingEnabled()
+    local preview = selected and not locked and self.State.TestMode == true
+        and self.State.StackTestMode == true and count > 0
+    local live = tracking and not self.State.TestMode
+    if not lines and (locked or not (preview or live)) then return end
+    if not lines then
+        lines = {}
+        self.EchoSideLines = lines
+    end
+    local style = self:NormalizeEchoSideLineStyle(iSTSettings.echoSideLineStyle)
+    local from, into = iSTSettings.twistFromSeal, iSTSettings.twistIntoSeal
+    local fromTarget, intoTarget = self:GetTwistStackTarget(from), self:GetTwistStackTarget(into)
+
+    for index, side in ipairs(ECHO_SIDE_LINES) do
+        local frame = lines[index]
+        if not frame and not locked and (preview or live) then
+            frame = CreateEchoSideLine(side)
+            lines[index] = frame
+        end
+        if frame then
+            if not preview then FinishEchoDrag(frame, false) end
+            if selected and not locked then
+                AnchorEchoDisplay(frame, side.point, side.x)
+
+                local height = iSTSettings.echoSideLineHeight
+                local width = EchoSideLineWidth(height, style)
+                local color = iSTSettings.echoSideLineColor
+                local previousColor = frame.color
+                if frame.height ~= height or frame.style ~= style or not previousColor or previousColor.r ~= color.r
+                    or previousColor.g ~= color.g or previousColor.b ~= color.b or previousColor.a ~= color.a then
+                    if frame.height ~= height or frame.style ~= style then
+                        frame:SetSize(width, height)
+                    end
+                    StyleEchoSideLine(frame.preview, height, color, style)
+                    frame.height, frame.color, frame.style = height, CopyColor(color), style
+                    frame.liveStyleDirty = true
+                end
+                if tracking and not frame.liveRows and not frame.nativeFailed and NativeContainerReady() then
+                    frame.liveLayer:SetSize(width, height)
+                    local ok, rows = pcall(BuildNativeEchoSideLine, frame, side, height, color, style)
+                    if ok then
+                        frame.liveRows = rows
+                        frame.liveStyleDirty = nil
+                    else
+                        frame.nativeFailed = true
+                        self:DebugMsg("Echo side lines could not attach to the buff: " .. tostring(rows), 2)
+                    end
+                elseif frame.liveRows and (frame.liveStyleDirty or frame.fromSeal ~= from or frame.intoSeal ~= into
+                    or frame.fromTarget ~= fromTarget or frame.intoTarget ~= intoTarget)
+                    and not self:ArePlayerAurasRestricted() then
+                    if pcall(RefreshEchoSideLineStyle, frame, height, color, style, width) then
+                        frame.fromSeal, frame.intoSeal = from, into
+                        frame.fromTarget, frame.intoTarget = fromTarget, intoTarget
+                    end
+                end
+            end
+
+            if preview then
+                if frame.previewCount ~= count then
+                    frame.preview:SetValue(count)
+                    frame.previewCount = count
+                end
+                if not frame.previewEchoSeal then
+                    frame.previewEchoSeal = self.State.CurrentSealName == iSTSettings.twistIntoSeal
+                        and iSTSettings.twistIntoSeal or iSTSettings.twistFromSeal
+                end
+                StyleEchoSideLinePreview(self, frame, count)
+            else
+                frame.previewEchoSeal = nil
+            end
+            local shown = live and frame.liveRows ~= nil
+            if shown then UpdateEchoSideLinePhase(frame, locked) end
+            if frame.previewShown ~= preview or frame.liveShown ~= shown then
+                frame.preview:SetShown(preview)
+                frame.liveLayer:SetShown(shown)
+                frame:SetShown(preview or shown)
+                frame.previewShown, frame.liveShown = preview, shown
+                frame:EnableMouse(preview and self:IsLayoutUnlocked())
+            end
+        end
+    end
+end
+
 local function SwordFillInterpolation()
     return Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
 end
 
-local function CreateVerticalSwordHost()
+local function CreateVerticalSwordHost(slot)
     local frame = CreateFrame("Frame", nil, UIParent)
+    frame.slot = slot
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
     frame:EnableMouse(false)
@@ -1618,35 +2040,22 @@ local function CreateVerticalSwordHost()
     liveLayer:SetAllPoints(frame)
     liveLayer:EnableMouse(false)
 
-    -- Keep the drag surface and preview outside the native aura hierarchy so
-    -- combat can always clear them, even when an Echo is already active.
+    -- Combat can hide this handle while the Echo button is protected.
     local handle = CreateFrame("Frame", nil, UIParent)
     handle:SetAllPoints(frame)
     handle:SetFrameStrata("MEDIUM")
     handle:SetFrameLevel(frame:GetFrameLevel() + 20)
     handle:EnableMouse(false)
-    handle:RegisterForDrag("LeftButton")
-    handle:SetScript("OnDragStart", function()
-        if iST:IsLayoutUnlocked() then iST:BeginMoveGuides(frame) end
-    end)
-    handle:SetScript("OnDragStop", function()
-        if not iST.MoveGuides or iST.MoveGuides.movingFrame ~= frame then return end
-        iST:EndMoveGuides(frame)
-        if not iST:IsLayoutUnlocked() then return end
-        local _, _, _, x, y = frame:GetPoint()
-        iSTSettings.verticalSwordPoint = { x, y }
-        frame.position = iSTSettings.verticalSwordPoint
-    end)
-    handle:SetScript("OnMouseUp", function(_, button)
-        if button ~= "RightButton" or not iST:CanResetMovePosition(frame) then return end
-        iSTSettings.verticalSwordPoint = nil
-        iST:UpdateVerticalSword(iST.State.PreviewStacks)
-    end)
+    MakeEchoDisplayDraggable(frame, handle, iST.UpdateVerticalSword)
     if SwordFillInterpolation() then
         frame.previewSword = iST:CreateAnimatedVerticalSword(handle, handle)
     else
         frame.artwork = iST:CreateVerticalSwordArtwork(handle, handle)
     end
+    frame.label = handle:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    frame.label:SetPoint("BOTTOM", handle, "TOP", 0, 5)
+    frame.label:SetText(L[slot == 2 and "VerticalSwordPreviewSeal2" or "VerticalSwordPreviewSeal1"])
+    frame.label:Hide()
     handle:Hide()
     frame.liveLayer, frame.handle = liveLayer, handle
     return frame
@@ -1661,11 +2070,10 @@ local function BindVerticalSwordFill(row, target)
     row.target = target
 end
 
-function iST:ObserveVerticalSwordEcho(instanceID, seal, newlyAdded)
-    local frame = self.VerticalSwordFrame
+local function ObserveSwordEcho(addon, frame, instanceID, seal, newlyAdded)
     if not frame or not frame.animated or frame.swordEchoInstanceID == instanceID then return end
-    -- A temporary absence during a refresh can clear the tracker, but it
-    -- must not rearm the sweep for the same Echo instance.
+    if frame.sealFilter and frame.sealFilter ~= seal then return end
+    -- Refreshing the same Echo leaves its fill animation alone.
     frame.swordEchoInstanceID = instanceID
     if not newlyAdded or not frame.nativeWanted or frame.preview then return end
     for _, row in ipairs(frame.rows) do
@@ -1678,7 +2086,7 @@ function iST:ObserveVerticalSwordEcho(instanceID, seal, newlyAdded)
                 end)
                 if not ok then
                     row.sword.fillSweep = nil
-                    self:DebugMsg("Sword fill animation could not play.", 3)
+                    addon:DebugMsg("Sword fill animation could not play.", 3)
                 end
             end
             return
@@ -1686,43 +2094,23 @@ function iST:ObserveVerticalSwordEcho(instanceID, seal, newlyAdded)
     end
 end
 
-local SWORD_CLIP_WIDTH = 320
-local SWORD_BUILDING_GATE_TEXT = string.rep("W", 16)
-
-local function BindSwordWarningThreshold(frame, row, target)
-    local gate = row.warningGate
-    if not gate then
-        gate = row.button:CreateFontString(nil, "BACKGROUND")
-        gate:SetFont(STANDARD_TEXT_FONT, 64, "")
-        gate:SetWordWrap(false)
-        gate:SetWidth(0)
-        gate:SetPoint("LEFT", frame, "CENTER", -SWORD_CLIP_WIDTH / 2, 0)
-        gate:SetAlpha(0)
-        -- Measure the public marker before the client binds the native count.
-        gate:SetText(SWORD_BUILDING_GATE_TEXT)
-        local width = gate:GetStringWidth()
-        assert(width >= SWORD_CLIP_WIDTH, "sword gate marker is too narrow")
-        gate:SetText("")
-        row.warningOffset = -width
-        row.warningGate = gate
-    end
-    local points = { { threshold = 0, format = "" } }
-    if target > 1 then points[#points + 1] = { threshold = 1, format = SWORD_BUILDING_GATE_TEXT } end
-    points[#points + 1] = { threshold = target, format = SWORD_BUILDING_GATE_TEXT:rep(2) }
-    local formatter = C_StringUtil.CreateNumericRuleFormatter()
-    formatter:SetBreakpoints(points)
-    row.button:SetApplicationCount(gate, { formatter = formatter })
-    row.warningTarget = target
+function iST:ObserveVerticalSwordEcho(instanceID, seal, newlyAdded)
+    ObserveSwordEcho(self, self.VerticalSwordFrame, instanceID, seal, newlyAdded)
+    ObserveSwordEcho(self, self.SecondVerticalSwordFrame, instanceID, seal, newlyAdded)
 end
+
+local SWORD_CLIP_WIDTH = 320
 
 local function BuildAnimatedSwordContainer(frame, container)
     container:EnableMouse(false)
     container:SetUnit("player")
     local rows = {}
+    container.slotInfos = {}
     for _, spell in ipairs(iST.WrathEchoSpells) do
-        local slot = { spellID = spell.id, seal = spell.seal }
-        container:AddAuraSlot("swordEcho" .. slot.spellID, "HELPFUL", {
-            candidateFilters = StackSpellFilter(slot),
+        local slot = { spellID = spell.id, seal = spell.seal, key = "swordEcho" .. spell.id }
+        container.slotInfos[#container.slotInfos + 1] = slot
+        container:AddAuraSlot(slot.key, "HELPFUL", {
+            candidateFilters = StackSpellFilter(slot, frame.sealFilter),
             initializeFrame = function(button)
                 button:SetAllPoints(frame)
                 button:EnableMouse(false)
@@ -1732,15 +2120,15 @@ local function BuildAnimatedSwordContainer(frame, container)
                 local target = iST:GetTwistStackTarget(row.seal)
                 BindVerticalSwordFill(row, target)
                 if C_StringUtil and C_StringUtil.CreateNumericRuleFormatter then
-                    local ok, err = pcall(BindSwordWarningThreshold, frame, row, target)
+                    local ok, err = pcall(BindEchoPhaseThreshold, frame, row, target)
                     if not ok then iST:DebugMsg("The sword switch cue could not attach to the Echo: " .. tostring(err), 2) end
                 end
-                -- The native bar owns the stack value. The startup sweep runs
-                -- only for a newly added Echo, even if its button is shown again.
+                -- Play the fill sweep once when a new Echo appears.
                 local ok, sweep = pcall(iST.CreateVerticalSwordFillSweep, iST, sword)
                 if ok then sword.fillSweep = sweep
                 else iST:DebugMsg("Sword fill animation could not attach: " .. tostring(sweep), 3) end
                 rows[#rows + 1] = row
+                frame.visualKey = nil
             end,
         })
     end
@@ -1748,7 +2136,7 @@ local function BuildAnimatedSwordContainer(frame, container)
 end
 
 local function CreateEmptySwordClip(host, container, parent)
-    -- A matching Echo fills the group and closes the empty sword's clip.
+    -- Hide the empty sword while its matching Echo is up.
     local clip = CreateFrame("Frame", nil, parent, "DisableUntrustedLayoutScriptsTemplate")
     clip:SetClipsChildren(true)
     clip:EnableMouse(false)
@@ -1758,7 +2146,7 @@ local function CreateEmptySwordClip(host, container, parent)
 end
 
 local function CreateEmptySwordArtwork(host, container)
-    iST:AddEchoPresenceGroup(container, host, SWORD_CLIP_WIDTH)
+    iST:AddEchoPresenceGroup(container, host, SWORD_CLIP_WIDTH, host.sealFilter)
     local clip = CreateEmptySwordClip(host, container, host.liveLayer)
     return iST:CreateVerticalSwordArtwork(clip, host)
 end
@@ -1791,34 +2179,14 @@ local function SetSwordVisualActive(visual, active)
 end
 
 local function RefreshSwordPhaseThreshold(frame, row, target)
-    if not row.stage and row.warningTarget ~= target then
-        local ok, err = pcall(BindSwordWarningThreshold, frame, row, target)
+    if not row.stage and row.phaseTarget ~= target then
+        local ok, err = pcall(BindEchoPhaseThreshold, frame, row, target)
         if not ok then
             iST:DebugMsg("The sword switch cue could not attach to the Echo: " .. tostring(err), 2)
             return false
         end
     end
-    return row.warningGate ~= nil
-end
-
-local function CreateSwordPhaseClip(parent, frame, row, phase)
-    -- Native marker widths represent absent, building, and ready. Only
-    -- geometry follows the protected count. Combat changes our plain parent.
-    local gate = row.warningGate
-    local clip = CreateFrame("Frame", nil, parent, "DisableUntrustedLayoutScriptsTemplate")
-    clip:SetClipsChildren(true)
-    clip:EnableMouse(false)
-    if phase == "BUILDING" then
-        clip:SetPoint("LEFT", gate, "RIGHT", row.warningOffset, 0)
-        clip:SetWidth(SWORD_CLIP_WIDTH)
-    else
-        local offset = phase == "SWITCH" and row.warningOffset or 0
-        clip:SetPoint("LEFT", gate, "LEFT", offset, 0)
-        clip:SetPoint("RIGHT", gate, "RIGHT", offset, 0)
-    end
-    clip:SetPoint("TOP", frame, "TOP")
-    clip:SetPoint("BOTTOM", frame, "BOTTOM")
-    return clip
+    return row.phaseGate ~= nil
 end
 
 local function ConfigureSwordPhaseWarning(frame, row, field, height, layout, color, atTarget)
@@ -1826,12 +2194,11 @@ local function ConfigureSwordPhaseWarning(frame, row, field, height, layout, col
     if not warning then
         warning = CreateSwordWarningLayer(frame.liveLayer, frame)
         warning.layer:SetFrameLevel(frame:GetFrameLevel() + 20)
-        -- The marker follows the Echo threshold across the whole sword.
-        -- Some Ashbringer crossguards sit below the blade's reveal.
-        warning.artwork.parent = CreateSwordPhaseClip(warning.layer, frame, row, atTarget and "SWITCH" or "ACTIVE")
+        -- Some Ashbringer crossguards sit below the blade's fill.
+        warning.artwork.parent = CreateEchoPhaseClip(warning.layer, frame, row, atTarget and "READY" or "ACTIVE")
         row[field] = warning
     end
-    iST:RenderVerticalSwordWarning(warning.artwork, layout, height, color)
+    iST:RenderVerticalSwordWarning(warning.artwork, layout, height, color, nil, row.seal)
 end
 
 local function ConfigureSwordWarnings(frame, row, height, ready, bound, layout)
@@ -1840,8 +2207,7 @@ local function ConfigureSwordWarnings(frame, row, height, ready, bound, layout)
     if not row.hasWarning then return end
     ConfigureSwordPhaseWarning(frame, row, "forcedWarning", height, layout, "SWITCH", false)
     if row.warnAtTarget then
-        -- Both colors use the native stack threshold. Combat only changes the
-        -- opacity of their addon-owned parents.
+        -- Both colors use the same threshold. In combat we fade their outer frames.
         ConfigureSwordPhaseWarning(frame, row, "switchWarning", height, layout, "SWITCH", true)
         ConfigureSwordPhaseWarning(frame, row, "attackWarning", height, layout, "ACTIVE", true)
     end
@@ -1852,13 +2218,13 @@ local function UpdateSwordHiltPhase(frame, row, field, phase, layout, height)
     if not visual then
         visual = CreateSwordVisualLayer(frame.liveLayer, frame)
         visual.layer:SetFrameLevel(frame:GetFrameLevel() + 23)
-        local clip = CreateSwordPhaseClip(visual.layer, frame, row, phase)
+        local clip = CreateEchoPhaseClip(visual.layer, frame, row, phase == "SWITCH" and "READY" or phase)
         visual.glow = iST:CreateVerticalSwordHiltGlow(clip, frame)
         row[field] = visual
     end
     local artwork = row.sword and row.sword.base or row.texture
     iST:RenderVerticalSwordHiltGlow(visual.glow, layout, height, phase == "SWITCH" and "SWITCH" or "ACTIVE",
-        artwork.swordOpacity)
+        artwork.swordOpacity, row.seal)
 end
 
 local function ConfigureSwordHiltGlows(frame, row, height, ready, bound)
@@ -1880,25 +2246,56 @@ local function ConfigureEmptySwordHilt(frame, field, layout, status)
         visual.glow = iST:CreateVerticalSwordHiltGlow(clip, frame)
         frame[field] = visual
     end
-    iST:RenderVerticalSwordHiltGlow(visual.glow, layout, frame.height, status, frame.emptyArtwork.swordOpacity)
+    iST:RenderVerticalSwordHiltGlow(visual.glow, layout, frame.height, status, frame.emptyArtwork.swordOpacity,
+        frame.sealFilter or iSTSettings.twistFromSeal)
+end
+
+local function AdvanceSwordFade(frame, elapsed)
+    local current, target = frame.liveAlpha, frame.fadeTarget
+    local step = elapsed / 0.2
+    local alpha = target > current and math.min(target, current + step) or math.max(target, current - step)
+    frame.liveLayer:SetAlpha(alpha)
+    frame.liveAlpha = alpha
+    if alpha == target then frame:SetScript("OnUpdate", nil) end
+end
+
+local function SetSwordLayerAlpha(frame, alpha, smooth)
+    if smooth and frame.liveAlpha ~= nil and frame.liveAlpha ~= alpha then
+        if frame.fadeTarget ~= alpha then frame:SetScript("OnUpdate", AdvanceSwordFade) end
+    else
+        frame:SetScript("OnUpdate", nil)
+        if frame.liveAlpha ~= alpha then frame.liveLayer:SetAlpha(alpha) end
+        frame.liveAlpha = alpha
+    end
+    frame.fadeTarget = alpha
 end
 
 local function UpdateSwordLayerVisibility(frame, live, preview, confirmedEcho)
     local visible = live and not preview and iST:MatchesDisplayVisibility(iSTSettings.verticalSwordVisibility, confirmedEcho)
     local alpha = visible and 1 or 0
-    if frame.liveAlpha ~= alpha then
-        frame.liveLayer:SetAlpha(alpha)
-        frame.liveAlpha = alpha
+    local active = true
+    if visible and frame.sealFilter then
+        local current = iST.State.CurrentSealName
+        if (issecretvalue and issecretvalue(current))
+            or (current ~= iSTSettings.twistFromSeal and current ~= iSTSettings.twistIntoSeal) then
+            current = iSTSettings.twistFromSeal
+        end
+        active = current == frame.sealFilter
+        if not active then alpha = iSTSettings.showInactiveSword and 0.45 or 0 end
+    end
+    if frame.fadeTarget ~= alpha or frame.fadeVisible ~= visible then
+        SetSwordLayerAlpha(frame, alpha, visible and frame.sealFilter ~= nil and frame.fadeVisible == true)
+        frame.fadeVisible = visible
     end
     local hasSeal = visible and iST:HasActiveSeal()
     local switchBack = visible and EchoSwitchBackPending(iST)
-    local forceWarning = visible and (not hasSeal or switchBack) or false
+    local forceWarning = visible and active and (not hasSeal or switchBack) or false
     if frame.emptyWarning then
         SetSwordVisualActive(frame.emptyWarning, forceWarning and frame.emptyWarning.artwork.shown == true)
     end
     local showGlow = hasSeal and iSTSettings.showVerticalSwordSealGlow
-    SetSwordVisualActive(frame.emptyActiveHilt, (showGlow and not switchBack) == true)
-    SetSwordVisualActive(frame.emptySwitchHilt, (showGlow and switchBack) == true)
+    SetSwordVisualActive(frame.emptyActiveHilt, (active and showGlow and not switchBack) == true)
+    SetSwordVisualActive(frame.emptySwitchHilt, (active and showGlow and switchBack) == true)
     for _, row in ipairs(frame.rows or {}) do
         local phase = iST:IsEchoSwitchPhase(row.seal)
         local switch = phase == true
@@ -1913,36 +2310,54 @@ local function UpdateSwordLayerVisibility(frame, live, preview, confirmedEcho)
     end
 end
 
-function iST:UpdateVerticalSword(count, confirmedEcho)
-    local frame = self.VerticalSwordFrame
-    local selected = iSTSettings.showVerticalSword and self:ShouldShowBar()
-    if not selected and not frame then return end
-    local preview = selected and self.State.TestMode and self.State.StackTestMode
-    if CombatLocked() then
-        if frame and frame.preview then
+local function UpdateSwordFilters(frame)
+    -- If a slot update fails, retry the whole set even if the player switches back.
+    frame.appliedSealFilter = false
+    if frame.emptyArtwork then
+        frame.native:SetAuraGroupCandidateFilters("activeEcho", EchoPresenceFilter(frame.sealFilter))
+    end
+    for _, slot in ipairs(frame.native.slotInfos) do
+        frame.native:SetAuraSlotCandidateFilters(slot.key, StackSpellFilter(slot, frame.sealFilter))
+    end
+    frame.appliedSealFilter = frame.sealFilter
+    frame.visualKey = nil
+end
+
+local function UpdateVerticalSwordHost(self, frame, selected, preview, live, locked, sealFilter, count, confirmedEcho)
+    if not preview then FinishEchoDrag(frame, false) end
+    if locked then
+        if frame.preview then
             frame.handle:EnableMouse(false)
             frame.handle:Hide()
             frame.preview = false
         end
-        if frame then UpdateSwordLayerVisibility(frame, selected and frame.nativeWanted, false, confirmedEcho) end
+        local ready = selected and frame.nativeWanted and frame.appliedSealFilter == frame.sealFilter
+        UpdateSwordLayerVisibility(frame, ready, false, confirmedEcho)
         return
     end
-    local live = selected and self:IsWrathTrackingEnabled()
-    if not frame and not preview and not live then return end
-    if not frame then
-        frame = CreateVerticalSwordHost()
-        self.VerticalSwordFrame = frame
+    if frame.preview ~= preview then
+        frame.handle:SetShown(preview == true)
+        frame.handle:EnableMouse(preview == true and self:IsLayoutUnlocked())
+        frame.preview = preview
+        frame.previewEchoSeal = nil
+    end
+    if not live and not preview then
+        if frame.nativeWanted then
+            frame.liveLayer:Hide()
+            frame.nativeWanted = false
+        end
+        UpdateSwordLayerVisibility(frame, false, false, confirmedEcho)
+        return
     end
     local settings = iSTSettings
-    local point = settings.verticalSwordPoint
-    if not frame.positioned or frame.position ~= point then
-        frame:ClearAllPoints()
-        frame:SetPoint("CENTER", UIParent, "CENTER", point and point[1] or 200, point and point[2] or 0)
-        frame.positioned, frame.position = true, point
-    end
+    frame.sealFilter = sealFilter
+    local positionKey = sealFilter and (frame.slot == 1 and "verticalSwordSeal1Point" or "verticalSwordSeal2Point")
+        or "verticalSwordPoint"
+    AnchorEchoDisplay(frame, positionKey, sealFilter and frame.slot == 1 and -200 or 200)
     local height = math.max(80, math.min(280, tonumber(settings.verticalSwordHeight) or 176))
-    local aspect = self:GetVerticalSwordAspectRatio(settings.verticalSwordStyle)
-    if settings.verticalSwordMode == "PER_SEAL" then
+    local style = sealFilter and frame.slot == 2 and settings.verticalSwordSecondStyle or settings.verticalSwordStyle
+    local aspect = self:GetVerticalSwordAspectRatio(style)
+    if not sealFilter and settings.verticalSwordMode == "PER_SEAL" then
         aspect = math.max(aspect, self:GetVerticalSwordAspectRatio(settings.verticalSwordSecondStyle))
     end
     local width = height * aspect
@@ -1951,12 +2366,7 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
         frame:SetSize(horizontal and height or width, horizontal and width or height)
         frame.width, frame.height, frame.horizontal = width, height, horizontal
     end
-    if frame.preview ~= preview then
-        frame.handle:SetShown(preview == true)
-        frame.handle:EnableMouse(preview == true and self:IsLayoutUnlocked())
-        frame.preview = preview
-        frame.previewEchoSeal = nil
-    end
+    frame.label:SetShown(preview == true and sealFilter ~= nil)
     if preview then
         count = count or 0
         if count == 0 then
@@ -1965,7 +2375,7 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
             frame.previewEchoSeal = self.State.CurrentSealName == settings.twistIntoSeal
                 and settings.twistIntoSeal or settings.twistFromSeal
         end
-        local seal = frame.previewEchoSeal or settings.twistFromSeal
+        local seal = sealFilter or frame.previewEchoSeal or settings.twistFromSeal
         if frame.previewSword then self:RenderAnimatedVerticalSword(frame.previewSword, seal, height, count)
         else self:RenderVerticalSword(frame.artwork, count, seal, height) end
         local artwork = frame.previewSword and frame.previewSword.base or frame.artwork
@@ -1981,14 +2391,14 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
             frame.previewWarning = self:CreateVerticalSwordWarning(frame.handle, frame.handle)
         end
         if frame.previewWarning then
-            self:RenderVerticalSwordWarning(frame.previewWarning, warning, height, status, artwork.swordOpacity)
+            self:RenderVerticalSwordWarning(frame.previewWarning, warning, height, status, artwork.swordOpacity, seal)
         end
         if settings.showVerticalSwordSealGlow and not frame.previewHilt then
             frame.previewHilt = self:CreateVerticalSwordHiltGlow(frame.handle, frame.handle)
         end
         if frame.previewHilt then
             self:RenderVerticalSwordHiltGlow(frame.previewHilt, self:GetVerticalSwordHiltLayout(seal),
-                height, hasSeal and (status or "ACTIVE") or nil, artwork.swordOpacity)
+                height, hasSeal and (status or "ACTIVE") or nil, artwork.swordOpacity, seal)
         end
     end
 
@@ -2005,6 +2415,7 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
             end)
             if ok then
                 frame.native, frame.rows, frame.animated = container, rows, true
+                frame.appliedSealFilter = sealFilter
             else
                 if frame.emptyArtwork then
                     frame.emptyArtwork:Hide()
@@ -2018,10 +2429,12 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
             local ok, native, rows = pcall(BuildStageContainer, frame.liveLayer, frame, function(clip, stage, seal, gate)
                 local texture = self:CreateVerticalSwordArtwork(clip, frame)
                 self:RenderVerticalSword(texture, stage, seal, frame.height)
-                return { texture = texture, warningGate = gate }
+                frame.visualKey = nil
+                return { texture = texture, phaseGate = gate }
             end, function(container) InitializeEmptySword(frame, container) end)
             if ok then
                 frame.native, frame.rows = native, rows
+                frame.appliedSealFilter = sealFilter
             else
                 frame.nativeFailed = true
                 frame.liveLayer:Hide()
@@ -2033,7 +2446,14 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
         UpdateSwordLayerVisibility(frame, false, preview, confirmedEcho)
         return
     end
-    -- Keep the native display ready through Edit Layout and combat transitions.
+    if frame.appliedSealFilter ~= sealFilter then
+        local ok = pcall(UpdateSwordFilters, frame)
+        if not ok then
+            UpdateSwordLayerVisibility(frame, false, preview, confirmedEcho)
+            return
+        end
+    end
+    -- Keep the aura display ready while the edit preview is open.
     if frame.nativeWanted ~= live then
         frame.liveLayer:SetShown(live)
         frame.nativeWanted = live
@@ -2046,10 +2466,12 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
         settings.twistFromSeal, settings.twistIntoSeal, settings.twistFromStacks, settings.twistIntoStacks,
         settings.verticalSwordOpacity, tostring(settings.showVerticalSwordPhaseMarker),
         tostring(settings.showVerticalSwordSealGlow), tostring(settings.fadeVerticalSwordGlow),
-        settings.verticalSwordCorrectGlowScale, settings.verticalSwordWrongGlowScale, height, tostring(horizontal) }, ":")
+        settings.verticalSwordCorrectGlowScale, settings.verticalSwordWrongGlowScale, height, tostring(horizontal),
+        tostring(settings.verticalSwordFlip), tostring(settings.verticalSwordSecondFlip) }, ":")
     if frame.visualKey ~= visualKey then
-        if frame.emptyArtwork then self:RenderVerticalSword(frame.emptyArtwork, 0, settings.twistFromSeal, height) end
-        local emptyLayout = self:GetVerticalSwordWarningLayout(settings.twistFromSeal)
+        local emptySeal = sealFilter or settings.twistFromSeal
+        if frame.emptyArtwork then self:RenderVerticalSword(frame.emptyArtwork, 0, emptySeal, height) end
+        local emptyLayout = self:GetVerticalSwordWarningLayout(emptySeal)
         if frame.emptyArtwork and emptyLayout and not frame.emptyWarning then
             frame.emptyWarning = CreateSwordWarningLayer(frame.liveLayer, frame)
             frame.emptyWarning.layer:SetFrameLevel(frame:GetFrameLevel() + 20)
@@ -2057,10 +2479,10 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
         end
         if frame.emptyWarning then
             self:RenderVerticalSwordWarning(frame.emptyWarning.artwork, emptyLayout, height, "SWITCH",
-                frame.emptyArtwork.swordOpacity)
+                frame.emptyArtwork.swordOpacity, emptySeal)
         end
         if frame.emptyArtwork and settings.showVerticalSwordSealGlow then
-            local layout = self:GetVerticalSwordHiltLayout(settings.twistFromSeal)
+            local layout = self:GetVerticalSwordHiltLayout(emptySeal)
             ConfigureEmptySwordHilt(frame, "emptyActiveHilt", layout, "ACTIVE")
             ConfigureEmptySwordHilt(frame, "emptySwitchHilt", layout, "SWITCH")
         end
@@ -2084,6 +2506,30 @@ function iST:UpdateVerticalSword(count, confirmedEcho)
         frame.visualKey = visualKey
     end
     UpdateSwordLayerVisibility(frame, live, preview, confirmedEcho)
+end
+
+function iST:UpdateVerticalSword(count, confirmedEcho)
+    local settings = iSTSettings
+    local selected = settings.showVerticalSword and self:ShouldShowBar()
+    if not selected and not self.VerticalSwordFrame and not self.SecondVerticalSwordFrame then return end
+    local split = selected and settings.verticalSwordMode == "PER_SEAL" and settings.separateSwordPositions
+    local locked = CombatLocked()
+    local preview = not locked and selected and self.State.TestMode and self.State.StackTestMode == true
+    local live = not locked and selected and self:IsWrathTrackingEnabled()
+    if not self.VerticalSwordFrame and (preview or live) then
+        self.VerticalSwordFrame = CreateVerticalSwordHost(1)
+    end
+    if not self.SecondVerticalSwordFrame and split and (preview or live) then
+        self.SecondVerticalSwordFrame = CreateVerticalSwordHost(2)
+    end
+    if self.VerticalSwordFrame then
+        UpdateVerticalSwordHost(self, self.VerticalSwordFrame, selected, preview, live, locked,
+            split and settings.twistFromSeal or nil, count, confirmedEcho)
+    end
+    if self.SecondVerticalSwordFrame then
+        UpdateVerticalSwordHost(self, self.SecondVerticalSwordFrame, split, split and preview, split and live, locked,
+            settings.twistIntoSeal, count, confirmedEcho)
+    end
 end
 
 function iST:LayoutManagedStackReadout(initial)
@@ -2231,8 +2677,7 @@ function iST:UpdateStackCountDisplay(now, active, count)
             if ok then bar.stackManagedContainerVisible = shouldShow end
         end
     end
-    -- Live stack digits come from the native AuraContainer. The swing tracker
-    -- is only used for the explicit preview mode.
+    -- WoW renders the live count. The preview supplies its own sample count.
     local visible = active and self:ShouldShowAuxiliaryCues()
         and (bar.stackManagedContainer ~= nil or self.State.TestMode)
     local shown = bar.stackCountFrame:IsShown()
@@ -2281,6 +2726,7 @@ function iST:UpdateWrathDisplay(now, confirmedEcho)
     self:UpdateCenterSwitchSealGate()
     self:UpdateNativeStageVisuals()
     self:UpdateVerticalSword(count, confirmedEcho)
+    self:UpdateEchoSideLines(count)
     self:LayoutStackPips()
     local nativeMain = bar.nativeStageMainVisible == true
 

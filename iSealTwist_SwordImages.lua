@@ -107,7 +107,8 @@ function iST:GetSwordStyleChoices(vertical)
     return choices
 end
 
-local function SetSwordTexCoords(texture, left, right, top, bottom, horizontal)
+local function SetSwordTexCoords(texture, left, right, top, bottom, horizontal, flipped)
+    if flipped then top, bottom = bottom, top end
     if horizontal then
         texture:SetTexCoord(left, bottom, right, bottom, left, top, right, top)
     else
@@ -115,7 +116,8 @@ local function SetSwordTexCoords(texture, left, right, top, bottom, horizontal)
     end
 end
 
-local function LayoutSwordRect(region, anchor, width, length, left, top, right, bottom, horizontal)
+local function LayoutSwordRect(region, anchor, width, length, left, top, right, bottom, horizontal, flipped)
+    if flipped then top, bottom = 256 - bottom, 256 - top end
     local scale = length / 256
     region:ClearAllPoints()
     if horizontal then
@@ -127,19 +129,20 @@ local function LayoutSwordRect(region, anchor, width, length, left, top, right, 
     end
 end
 
-local function SetVerticalSwordTile(texture, asset, tile, horizontal, top, bottom)
-    if texture.swordAsset == asset and texture.swordTile == tile and texture.swordHorizontal == horizontal then return end
+local function SetVerticalSwordTile(texture, asset, tile, horizontal, flipped, top, bottom)
+    if texture.swordAsset == asset and texture.swordTile == tile
+        and texture.swordHorizontal == horizontal and texture.swordFlipped == flipped then return end
     if texture.swordAsset ~= asset then
         texture:SetTexture(ASSET_PATH .. "Swords\\" .. asset .. ".blp")
         texture.swordAsset = asset
     end
-    texture.swordTile, texture.swordHorizontal = tile, horizontal
+    texture.swordTile, texture.swordHorizontal, texture.swordFlipped = tile, horizontal, flipped
     local column, row = tile % 4, math.floor(tile / 4)
     local tileWidth = asset == "V_CorruptedAshbringer" and 128 or 64
     SetSwordTexCoords(texture, (tileWidth * column + 0.5) / (4 * tileWidth),
         (tileWidth * (column + 1) - 0.5) / (4 * tileWidth),
         (256 * row + 0.5 + 255 * (top or 0) / 256) / 512,
-        (256 * row + 0.5 + 255 * (bottom or 256) / 256) / 512, horizontal)
+        (256 * row + 0.5 + 255 * (bottom or 256) / 256) / 512, horizontal, flipped)
 end
 
 function iST:GetVerticalSwordAspectRatio(style)
@@ -163,7 +166,7 @@ local function SetSwordOpacity(texture, opacity)
     texture.swordOpacity = opacity
 end
 
-local function RenderLightbringerMedallion(artwork, style, height, opacity, lit, horizontal)
+local function RenderLightbringerMedallion(artwork, style, height, opacity, lit, horizontal, flipped)
     local medallion = artwork.lightbringerMedallion
     if style ~= "Lightbringer_Forged" or not lit or opacity <= 0 then
         if medallion and medallion.swordVisible then
@@ -188,11 +191,11 @@ local function RenderLightbringerMedallion(artwork, style, height, opacity, lit,
         medallion:AddMaskTexture(mask)
         artwork.lightbringerMedallion = medallion
     end
-    if medallion.swordHeight ~= height or medallion.swordHorizontal ~= horizontal then
+    if medallion.swordHeight ~= height or medallion.swordHorizontal ~= horizontal or medallion.swordFlipped ~= flipped then
         SetSwordTexCoords(medallion, (left + 0.5) / 256, (right - 0.5) / 256,
-            (256 + top + 0.5) / 512, (256 + bottom - 0.5) / 512, horizontal)
-        LayoutSwordRect(medallion, artwork, 64, height, left, top, right, bottom, horizontal)
-        medallion.swordHeight, medallion.swordHorizontal = height, horizontal
+            (256 + top + 0.5) / 512, (256 + bottom - 0.5) / 512, horizontal, flipped)
+        LayoutSwordRect(medallion, artwork, 64, height, left, top, right, bottom, horizontal, flipped)
+        medallion.swordHeight, medallion.swordHorizontal, medallion.swordFlipped = height, horizontal, flipped
     end
     SetSwordOpacity(medallion, opacity)
     if not medallion.swordVisible then
@@ -201,12 +204,19 @@ local function RenderLightbringerMedallion(artwork, style, height, opacity, lit,
     end
 end
 
+local function UsesSecondSword(seal)
+    return iSTSettings.verticalSwordMode == "PER_SEAL" and seal == iSTSettings.twistIntoSeal
+end
+
 local function GetVerticalSwordStyle(seal)
     local settings = iSTSettings
-    if settings.verticalSwordMode == "PER_SEAL" and seal == settings.twistIntoSeal then
-        return settings.verticalSwordSecondStyle
-    end
+    if UsesSecondSword(seal) then return settings.verticalSwordSecondStyle end
     return settings.verticalSwordStyle
+end
+
+local function IsSwordFlipped(seal)
+    if UsesSecondSword(seal) then return iSTSettings.verticalSwordSecondFlip == true end
+    return iSTSettings.verticalSwordFlip == true
 end
 
 function iST:GetVerticalSwordHiltLayout(seal)
@@ -240,13 +250,14 @@ local function SetVerticalSwordWarningColor(warning, status)
     warning.status = status
 end
 
-function iST:RenderVerticalSwordWarning(warning, layout, height, status, swordOpacity)
+function iST:RenderVerticalSwordWarning(warning, layout, height, status, swordOpacity, seal)
     local horizontal = iSTSettings.verticalSwordOrientation == "HORIZONTAL"
+    local flipped = IsSwordFlipped(seal)
     local opacity = SwordGlowOpacity(swordOpacity)
     local shown = status ~= nil and layout ~= nil and opacity > 0
     if shown then SetVerticalSwordWarningColor(warning, status) end
     if warning.layout == layout and warning.height == height and warning.shown == shown
-        and warning.opacity == opacity and warning.horizontal == horizontal then return end
+        and warning.opacity == opacity and warning.horizontal == horizontal and warning.flipped == flipped then return end
     if shown then
         for index, bounds in ipairs(layout) do
             local texture = warning.textures[index]
@@ -263,20 +274,21 @@ function iST:RenderVerticalSwordWarning(warning, layout, height, status, swordOp
                 warning.textures[index] = texture
             end
             if newTexture or warning.drawnLayout ~= layout or warning.drawnHeight ~= height
-                or warning.drawnHorizontal ~= horizontal then
+                or warning.drawnHorizontal ~= horizontal or warning.drawnFlipped ~= flipped then
                 local left, top, right, bottom = unpack(bounds)
                 texture:SetTexture(ASSET_PATH .. "Swords\\" .. layout.asset .. ".blp")
                 SetSwordTexCoords(texture, (left + 0.5) / (4 * layout.width), (right - 0.5) / (4 * layout.width),
-                    (256 + top + 0.5) / 512, (256 + bottom - 0.5) / 512, horizontal)
-                LayoutSwordRect(texture, warning.anchor, layout.width, height, left, top, right, bottom, horizontal)
+                    (256 + top + 0.5) / 512, (256 + bottom - 0.5) / 512, horizontal, flipped)
+                LayoutSwordRect(texture, warning.anchor, layout.width, height, left, top, right, bottom, horizontal, flipped)
             end
             SetSwordOpacity(texture, opacity)
         end
         warning.drawnLayout, warning.drawnHeight, warning.drawnHorizontal = layout, height, horizontal
+        warning.drawnFlipped = flipped
     end
     for index, texture in ipairs(warning.textures) do texture:SetShown(shown and layout[index] ~= nil) end
     warning.layout, warning.height, warning.shown, warning.opacity = layout, height, shown, opacity
-    warning.horizontal = horizontal
+    warning.horizontal, warning.flipped = horizontal, flipped
 end
 
 function iST:CreateVerticalSwordHiltGlow(parent, anchor)
@@ -291,17 +303,18 @@ function iST:CreateVerticalSwordHiltGlow(parent, anchor)
     return glow
 end
 
-function iST:RenderVerticalSwordHiltGlow(glow, layout, height, status, opacity)
+function iST:RenderVerticalSwordHiltGlow(glow, layout, height, status, opacity, seal)
     local settings = iSTSettings
     local horizontal = settings.verticalSwordOrientation == "HORIZONTAL"
+    local flipped = IsSwordFlipped(seal)
     local scale = (status == "SWITCH" and settings.verticalSwordWrongGlowScale
         or settings.verticalSwordCorrectGlowScale) / 100
     opacity = SwordGlowOpacity(opacity)
     if not settings.showVerticalSwordSealGlow or opacity == 0 then status = nil end
     if glow.layout == layout and glow.height == height and glow.status == status
-        and glow.scale == scale and glow.opacity == opacity and glow.horizontal == horizontal then return end
+        and glow.scale == scale and glow.opacity == opacity and glow.horizontal == horizontal and glow.flipped == flipped then return end
     glow.layout, glow.height, glow.status, glow.scale, glow.opacity = layout, height, status, scale, opacity
-    glow.horizontal = horizontal
+    glow.horizontal, glow.flipped = horizontal, flipped
     local color = hiltGlowColors[status]
     for index, light in ipairs(glow.lights) do
         local detail = layout and layout[index]
@@ -310,6 +323,7 @@ function iST:RenderVerticalSwordHiltGlow(glow, layout, height, status, opacity)
             light:SetSize(size, size)
             light:ClearAllPoints()
             local x, y = detail[1] * height / 256, (128 - detail[2]) * height / 256
+            if flipped then y = -y end
             if horizontal then x, y = y, -x end
             light:SetPoint("CENTER", glow.anchor, "CENTER", x, y)
             light:SetVertexColor(color[1], color[2], color[3], opacity * 0.9)
@@ -323,6 +337,7 @@ end
 function iST:RenderVerticalSword(texture, count, seal, height, previewOpacity)
     local settings = iSTSettings
     local horizontal = settings.verticalSwordOrientation == "HORIZONTAL"
+    local flipped = IsSwordFlipped(seal)
     local style = GetVerticalSwordStyle(seal)
     local target = math.max(1, self:GetTwistStackTarget(seal))
     -- The atlas holds unlit, one-third, half, two-thirds, and fully lit artwork.
@@ -332,7 +347,7 @@ function iST:RenderVerticalSword(texture, count, seal, height, previewOpacity)
     local color = variantColors[style]
     local asset = color and "V_CorruptedAshbringer" or "V_" .. style
     local showFill = color ~= nil and count > 0
-    SetVerticalSwordTile(texture, asset, showFill and 0 or tile, horizontal)
+    SetVerticalSwordTile(texture, asset, showFill and 0 or tile, horizontal, flipped)
 
     local width = height * self:GetVerticalSwordAspectRatio(style)
     local displayWidth, displayHeight = width, height
@@ -344,7 +359,7 @@ function iST:RenderVerticalSword(texture, count, seal, height, previewOpacity)
 
     local opacity = previewOpacity or (count == 0 and 0.10 or settings.verticalSwordOpacity / 100)
     SetSwordOpacity(texture, opacity)
-    RenderLightbringerMedallion(texture, style, height, opacity, count > 0, horizontal)
+    RenderLightbringerMedallion(texture, style, height, opacity, count > 0, horizontal, flipped)
 
     local fill = texture.swordFill
     if fill.swordVisible ~= showFill then
@@ -354,13 +369,13 @@ function iST:RenderVerticalSword(texture, count, seal, height, previewOpacity)
     if not showFill then return end
 
     local top, bottom = corruptedBladeTop[tile], corruptedBladeBottom
-    SetVerticalSwordTile(fill, asset, tile, horizontal, top, bottom)
+    SetVerticalSwordTile(fill, asset, tile, horizontal, flipped, top, bottom)
     if fill.swordHeight ~= height or fill.swordTop ~= top or fill.swordBottom ~= bottom
-        or fill.layoutHorizontal ~= horizontal then
+        or fill.layoutHorizontal ~= horizontal or fill.layoutFlipped ~= flipped then
         local tileWidth = 256 * self:GetVerticalSwordAspectRatio(style)
-        LayoutSwordRect(fill, texture, tileWidth, height, 0, top, tileWidth, bottom, horizontal)
+        LayoutSwordRect(fill, texture, tileWidth, height, 0, top, tileWidth, bottom, horizontal, flipped)
         fill.swordHeight, fill.swordTop, fill.swordBottom = height, top, bottom
-        fill.layoutHorizontal = horizontal
+        fill.layoutHorizontal, fill.layoutFlipped = horizontal, flipped
     end
     if fill.swordColor ~= color then
         fill:SetVertexColor(color.r, color.g, color.b, 1)
@@ -388,8 +403,9 @@ function iST:CreateAnimatedVerticalSword(parent, anchor)
     return { base = base, bar = bar, barTexture = barTexture, clip = clip, glow = glow }
 end
 
-local function SetSwordSweepDirection(sweep, horizontal)
-    sweep:SetOrigin(horizontal and "LEFT" or "BOTTOM", 0, 0)
+local function SetSwordSweepDirection(sweep, horizontal, flipped)
+    local origin = horizontal and (flipped and "RIGHT" or "LEFT") or (flipped and "TOP" or "BOTTOM")
+    sweep:SetOrigin(origin, 0, 0)
     sweep:SetScaleFrom(horizontal and 0 or 1, horizontal and 1 or 0)
 end
 
@@ -400,7 +416,7 @@ function iST:CreateVerticalSwordFillSweep(sword)
     local group = sword.clip:CreateAnimationGroup()
     local sweep = group:CreateAnimation("Scale")
     sweep:SetTarget(mask)
-    SetSwordSweepDirection(sweep, sword.horizontal)
+    SetSwordSweepDirection(sweep, sword.horizontal, sword.flipped)
     sweep:SetScaleTo(1, 1)
     sweep:SetDuration(FIRST_SWORD_FILL_SECONDS)
     sweep:SetSmoothing("IN_OUT")
@@ -412,32 +428,37 @@ end
 function iST:RenderAnimatedVerticalSword(sword, seal, height, previewCount)
     local settings = iSTSettings
     local horizontal = settings.verticalSwordOrientation == "HORIZONTAL"
+    local flipped = IsSwordFlipped(seal)
     local style = GetVerticalSwordStyle(seal)
     local tint = variantColors[style]
     local asset = tint and "V_CorruptedAshbringer" or "V_" .. style
-    if sword.horizontal ~= horizontal then
+    local directionChanged = sword.horizontal ~= horizontal or sword.flipped ~= flipped
+    if directionChanged then
+        -- Keep the clip attached to the moving edge when the sword turns or flips.
         local bar, clip, barTexture = sword.bar, sword.clip, sword.barTexture
         bar:SetOrientation(horizontal and "HORIZONTAL" or "VERTICAL")
+        bar:SetReverseFill(flipped)
+        local fromTopLeft = horizontal ~= flipped
         clip:ClearAllPoints()
-        clip:SetPoint("TOPLEFT", horizontal and bar or barTexture, "TOPLEFT")
-        clip:SetPoint("BOTTOMRIGHT", horizontal and barTexture or bar, "BOTTOMRIGHT")
+        clip:SetPoint("TOPLEFT", fromTopLeft and bar or barTexture, "TOPLEFT")
+        clip:SetPoint("BOTTOMRIGHT", fromTopLeft and barTexture or bar, "BOTTOMRIGHT")
         if sword.sweep then
             local animation = sword.fillSweep or sword.previewSweep
             if animation then animation:Stop() end
-            SetSwordSweepDirection(sword.sweep, horizontal)
+            SetSwordSweepDirection(sword.sweep, horizontal, flipped)
         end
     end
-    if sword.asset ~= asset or sword.height ~= height or sword.horizontal ~= horizontal then
+    if sword.asset ~= asset or sword.height ~= height or directionChanged then
         local bounds = bladeBounds[asset]
         local base, bar = sword.base, sword.bar
         local aspect = self:GetVerticalSwordAspectRatio(style)
         local width = height * aspect
         base:SetSize(horizontal and height or width, horizontal and width or height)
         local tileWidth = 256 * aspect
-        LayoutSwordRect(bar, base, tileWidth, height, 0, bounds[1], tileWidth, bounds[2], horizontal)
-        SetVerticalSwordTile(base, asset, 0, horizontal)
-        SetVerticalSwordTile(sword.glow, asset, 4, horizontal)
-        sword.asset, sword.height, sword.horizontal = asset, height, horizontal
+        LayoutSwordRect(bar, base, tileWidth, height, 0, bounds[1], tileWidth, bounds[2], horizontal, flipped)
+        SetVerticalSwordTile(base, asset, 0, horizontal, flipped)
+        SetVerticalSwordTile(sword.glow, asset, 4, horizontal, flipped)
+        sword.asset, sword.height, sword.horizontal, sword.flipped = asset, height, horizontal, flipped
     end
     if sword.tint ~= tint then
         sword.glow:SetDesaturated(tint ~= nil)
@@ -448,7 +469,7 @@ function iST:RenderAnimatedVerticalSword(sword, seal, height, previewCount)
     local opacity = previewCount == 0 and 0.10 or settings.verticalSwordOpacity / 100
     SetSwordOpacity(sword.base, opacity)
     SetSwordOpacity(sword.glow, opacity)
-    RenderLightbringerMedallion(sword.base, style, height, opacity, previewCount ~= 0, horizontal)
+    RenderLightbringerMedallion(sword.base, style, height, opacity, previewCount ~= 0, horizontal, flipped)
     if previewCount ~= nil then
         local target = self:GetTwistStackTarget(seal)
         local count = math.min(previewCount, target)

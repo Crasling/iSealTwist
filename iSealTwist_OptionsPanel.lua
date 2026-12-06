@@ -200,6 +200,8 @@ local SETTING_DESCRIPTIONS = {
     [L["ColorAttackMessage"]] = L["ColorAttackMessageDesc"],
     [L["ColorNameplateEcho"]] = L["ColorNameplateEchoDesc"],
     [L["ColorEchoTimerText"]] = L["ColorEchoTimerTextDesc"],
+    [L["EchoSideLineHeight"]] = L["EchoSideLineHeightDesc"],
+    [L["EchoSideLineColor"]] = L["EchoSideLineColorDesc"],
     [L["NameplateEchoStyle"]] = L["NameplateEchoStyleDesc"],
     [L["NameplateEchoScale"]] = L["NameplateEchoScaleDesc"],
     [L["NameplateEchoPipSize"]] = L["NameplateEchoPipSizeDesc"],
@@ -1863,6 +1865,7 @@ function iST:CreateOptionsPanel()
                 if key == "showStackCounter" then iST:CreateStackManagedDisplay() end
                 iST:UpdateWrathDisplay()
                 iST:UpdateMoveSurfaceMouse()
+                iST:UpdateMoveOutlines()
                 settingsFrame.UpdatePreviewLayout()
             end)
         DependsOn(checkbox, requiresBar and RequireOption("showSwingBar", "ShowSwingBar", true) or CombatReason)
@@ -2645,6 +2648,57 @@ function iST:CreateOptionsPanel()
             return CombatReason(inCombat) or (not (iSTSettings.showStackCircles or iSTSettings.showPlayerWrathBubbles)
                 and L["SettingsEnableEither"]:format(L["WrathCueCircles"], L["ShowPlayerWrathBubbles"]) or nil)
         end)
+        _, y = CreateSectionHeader(stacksContent, L["SectionEchoSideLines"], y)
+        y = AddIndicator(stacksContent, "showEchoSideLines", L["ShowEchoSideLines"], L["ShowEchoSideLinesDesc"], y)
+        local sideLinesBlocked = RequireOption("showEchoSideLines", "ShowEchoSideLines", true)
+        local sideLinePreview = CreateFrame("Frame", nil, stacksContent, BACKDROP_TEMPLATE)
+        sideLinePreview:SetSize(124, 132)
+        sideLinePreview:SetPoint("TOPRIGHT", stacksContent, "TOPRIGHT", -20, y)
+        StyleSettingsSurface(sideLinePreview)
+        sideLinePreview:EnableMouse(false)
+        local sampleTitle = sideLinePreview:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        sampleTitle:SetPoint("TOP", sideLinePreview, "TOP", 0, -9)
+        sampleTitle:SetText(L["EchoSideLineSample"])
+        local refreshSideLinePreview = iST:CreateEchoSideLineSample(sideLinePreview)
+        pages.stacks.container:HookScript("OnShow", refreshSideLinePreview)
+        refreshSideLinePreview()
+        local sideLinePreviewBottom = y - sideLinePreview:GetHeight()
+
+        local sideLineStyle
+        sideLineStyle, y = CreateSettingsDropdown(stacksContent, L["EchoSideLineStyle"], y, 250,
+            function()
+                return {
+                    { value = "CRESCENT", text = L["EchoSideLineCrescent"] },
+                    { value = "RUNIC", text = L["EchoSideLineRunic"] },
+                    { value = "BLADE", text = L["EchoSideLineBlade"] },
+                    { value = "STRAIGHT", text = L["EchoSideLineStraight"] },
+                }
+            end,
+            function() return iSTSettings.echoSideLineStyle end,
+            function(value)
+                if sideLinesBlocked(CombatLocked()) then return end
+                iSTSettings.echoSideLineStyle = value
+                iST:UpdateWrathDisplay()
+                refreshSideLinePreview()
+            end, nil, nil, L["EchoSideLineStyleDesc"], nil, 156)
+        DependsOn(sideLineStyle, sideLinesBlocked)
+
+        y = math.min(y, sideLinePreviewBottom - 8)
+        local sideLineHeight
+        sideLineHeight, y = CreateCustomSlider(stacksContent, L["EchoSideLineHeight"], y, 60, 240, 1,
+            function() return iSTSettings.echoSideLineHeight end,
+            function(value)
+                iSTSettings.echoSideLineHeight = value
+                iST:UpdateWrathDisplay()
+            end,
+            function(value) return value .. "px" end)
+        DependsOn(sideLineHeight, sideLinesBlocked)
+        y = AddColorEditor(stacksContent, L["EchoSideLineColor"], y,
+            function() return iSTSettings.echoSideLineColor end,
+            function()
+                iST:UpdateWrathDisplay()
+                refreshSideLinePreview()
+            end, nil, sideLinesBlocked)
         stacksContent:SetHeight(math.abs(y) + 10)
     end
 
@@ -2769,11 +2823,11 @@ function iST:CreateOptionsPanel()
             if showBoth or secondSword:IsShown() then
                 iST:RenderVerticalSword(secondSword, showBoth and 3 or 0, secondSeal, length)
             end
-            iST:RenderVerticalSwordWarning(firstSkull, firstLayout, length, firstStatus)
-            iST:RenderVerticalSwordWarning(secondSkull, secondLayout, length, showBoth and secondStatus or nil)
-            iST:RenderVerticalSwordHiltGlow(firstHilt, iST:GetVerticalSwordHiltLayout(firstSeal), length, firstStatus)
+            iST:RenderVerticalSwordWarning(firstSkull, firstLayout, length, firstStatus, nil, firstSeal)
+            iST:RenderVerticalSwordWarning(secondSkull, secondLayout, length, showBoth and secondStatus or nil, nil, secondSeal)
+            iST:RenderVerticalSwordHiltGlow(firstHilt, iST:GetVerticalSwordHiltLayout(firstSeal), length, firstStatus, nil, firstSeal)
             iST:RenderVerticalSwordHiltGlow(secondHilt, iST:GetVerticalSwordHiltLayout(secondSeal),
-                length, showBoth and secondStatus or nil)
+                length, showBoth and secondStatus or nil, nil, secondSeal)
             secondSword:SetShown(showBoth)
             firstSealLabel:SetText(L[perSeal and "VerticalSwordPreviewSeal1"
                 or firstLayout and "VerticalSwordAttackPhase" or "VerticalSwordBuildPhase"])
@@ -2795,12 +2849,12 @@ function iST:CreateOptionsPanel()
                 RefreshSwordPreview()
             end, nil, nil, L["VerticalSwordStyleDesc"], nil, rightInset)
         DependsOn(verticalSwordDropdown, verticalSwordBlocked)
+        local function SecondStyleBlocked(inCombat)
+            return verticalSwordBlocked(inCombat) or (iSTSettings.verticalSwordMode ~= "PER_SEAL"
+                and L["SettingsChooseMode"]:format(L["VerticalSwordPerSeal"], L["VerticalSwordMode"]) or nil)
+        end
         do
             local secondStyleDropdown
-            local function SecondStyleBlocked(inCombat)
-                return verticalSwordBlocked(inCombat) or (iSTSettings.verticalSwordMode ~= "PER_SEAL"
-                    and L["SettingsChooseMode"]:format(L["VerticalSwordPerSeal"], L["VerticalSwordMode"]) or nil)
-            end
             secondStyleDropdown, y = CreateSettingsDropdown(swordsContent, L["VerticalSwordSecondStyle"], y, 250,
                 function() return iST:GetSwordStyleChoices(true) end,
                 function() return iSTSettings.verticalSwordSecondStyle end,
@@ -2812,6 +2866,26 @@ function iST:CreateOptionsPanel()
                 end, nil, nil, L["VerticalSwordSecondStyleDesc"], 12, rightInset)
             DependsOn(secondStyleDropdown, SecondStyleBlocked)
         end
+        local inactiveSwordBlocked = RequireOption("separateSwordPositions", "SeparateSwordPositions", true)
+        local function AddSwordCheckbox(key, label, description, blocked)
+            local checkbox
+            checkbox, y = CreateSettingsCheckbox(swordsContent, L[label], L[description], y,
+                function() return iSTSettings[key] end,
+                function(value)
+                    if blocked(CombatLocked()) then return end
+                    iSTSettings[key] = value
+                    iST:UpdateWrathDisplay()
+                    iST:UpdateMoveOutlines()
+                    RefreshSwordPreview()
+                end)
+            DependsOn(checkbox, blocked)
+        end
+        AddSwordCheckbox("separateSwordPositions", "SeparateSwordPositions", "SeparateSwordPositionsDesc", SecondStyleBlocked)
+        AddSwordCheckbox("showInactiveSword", "ShowInactiveSword", "ShowInactiveSwordDesc", function(inCombat)
+            return SecondStyleBlocked(inCombat) or inactiveSwordBlocked(inCombat)
+        end)
+        AddSwordCheckbox("verticalSwordFlip", "VerticalSwordFlip", "VerticalSwordFlipDesc", verticalSwordBlocked)
+        AddSwordCheckbox("verticalSwordSecondFlip", "VerticalSwordSecondFlip", "VerticalSwordFlipDesc", SecondStyleBlocked)
         verticalSwordSize, y = CreateCustomSlider(swordsContent, L["VerticalSwordHeight"], y, 80, 280, 1,
             function() return iSTSettings.verticalSwordHeight end,
             function(value)
@@ -2917,6 +2991,15 @@ function iST:CreateOptionsPanel()
             function(v) iSTSettings.showNameplateEcho = v; iST:UpdateNameplateEchoDisplay() end)
         DependsOn(nameplateCheckbox, CombatReason)
         local nameplateBlocked = RequireOption("showNameplateEcho", "ShowNameplateEcho", true)
+        local nameplateTimer
+        nameplateTimer, y = CreateSettingsCheckbox(nameplateContent, L["ShowNameplateEchoTimer"], L["ShowNameplateEchoTimerDesc"], y,
+            function() return iSTSettings.showNameplateEchoTimer end,
+            function(value)
+                if nameplateBlocked(CombatLocked()) then return end
+                iSTSettings.showNameplateEchoTimer = value
+                iST:UpdateNameplateEchoDisplay()
+            end)
+        DependsOn(nameplateTimer, nameplateBlocked)
 
         local nameplateStyleDropdown
         nameplateStyleDropdown, y = CreateSettingsDropdown(nameplateContent, L["NameplateEchoStyle"], y, 250,

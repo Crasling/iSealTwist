@@ -344,7 +344,7 @@ local function BuildBuffWatch(kind, selection)
     local spells = remindersBySpell[kind]
     local watch = { selection = selection, names = {}, ids = {}, auras = {}, familyCount = #spells }
     watch.anyCaster = iST.GenericReminderKinds[kind] == true
-    watch.allowOwnAlternative = kind == "BLESSING"
+    watch.allowOwnAlternative = kind == "BLESSING" or kind == "AURA"
     watch.minimumStacks = kind == "WELL_RESTED" and RESTED_STACK_TARGET or nil
     watch.title = watch.anyCaster and iST:GetReminderTitle(kind) or L["ReminderAny" .. kind]
     for _, spell in ipairs(spells) do
@@ -553,24 +553,38 @@ local function GetBuffStatus(watch, now, auraRestricted)
     return watch.known and not unknownCaster and not auraRestricted, false, nil, nil, covered[watch.selection], nil, unknownCaster
 end
 
-local function GetSleepingBagTime(now, stacks)
+local function GetSleepingBagTime(now, stacks, expires)
     local watch = buffWatches.RESTING
     if not watch then return end
     local _, aura = next(watch.auras)
     if not aura or (aura.expires and aura.expires > 0 and aura.expires <= now) then
         watch.restingSince, watch.nextStackAt, watch.lastStacks = nil, nil, nil
+        watch.refreshing, watch.refreshFrom = nil, nil
         return
     end
-    -- Resting has no countdown. Anchor the first minute to its arrival and later minutes to confirmed stack gains.
+    -- Start the first minute when Resting appears, then restart it when a stack lands.
     if watch.restingSince ~= aura.startedAt then
         watch.restingSince = aura.startedAt
         watch.nextStackAt = aura.startedAt + RESTED_STACK_SECONDS
+        watch.refreshing = stacks >= RESTED_STACK_TARGET
+        watch.refreshFrom = expires
     elseif stacks > watch.lastStacks then
         watch.nextStackAt = now + RESTED_STACK_SECONDS
     end
     watch.lastStacks = stacks
+    local remaining = math.max(0, watch.nextStackAt - now)
     if stacks < RESTED_STACK_TARGET then
-        return math.max(0, watch.nextStackAt - now) + (RESTED_STACK_TARGET - stacks - 1) * RESTED_STACK_SECONDS
+        watch.refreshing = false
+        return remaining + (RESTED_STACK_TARGET - stacks - 1) * RESTED_STACK_SECONDS
+    end
+    if watch.refreshing then
+        -- At three stacks, a later expiry confirms the refresh.
+        if expires and watch.refreshFrom and expires > watch.refreshFrom then
+            watch.refreshing = false
+            return
+        end
+        watch.refreshFrom = watch.refreshFrom or expires
+        return remaining
     end
 end
 
@@ -1042,13 +1056,12 @@ local function CreateNativeBuffWarning(root, kind, watch)
         generalClip:SetPoint("TOPRIGHT", native.tracked, "TOPRIGHT")
         native.missing = CreateBuffWarningRow(root, specificClip)
         if watch.allowOwnAlternative then
-            -- This clip only hides the general prompt. Without the selected
-            -- Blessing, the specific prompt must still show.
-            local blessingIDs = {}
-            for id in pairs(watch.ids) do blessingIDs[id] = true end
-            native.ownBlessing = CreateBuffContainer(root)
-            AddBuffPresenceGroup(native.ownBlessing, "own", OWN_BUFF_FILTER, blessingIDs)
-            generalClip = CreateBuffAbsenceClip(root, native.ownBlessing, 1, generalClip)
+            -- When someone else supplies the chosen buff, hide this prompt if you cast your own.
+            local selfCastIDs = {}
+            for id in pairs(watch.ids) do selfCastIDs[id] = true end
+            native.ownAlternative = CreateBuffContainer(root)
+            AddBuffPresenceGroup(native.ownAlternative, "own", OWN_BUFF_FILTER, selfCastIDs)
+            generalClip = CreateBuffAbsenceClip(root, native.ownAlternative, 1, generalClip)
         end
         native.general = CreateBuffWarningRow(root, generalClip)
     end
@@ -1105,7 +1118,7 @@ end
 local function EnableNativeBuffWarning(native, enabled)
     native.presence:SetEnabled(enabled)
     if native.tracked then native.tracked:SetEnabled(enabled) end
-    if native.ownBlessing then native.ownBlessing:SetEnabled(enabled) end
+    if native.ownAlternative then native.ownAlternative:SetEnabled(enabled) end
     if native.expiring then native.expiring:SetEnabled(enabled) end
     if native.stacks then native.stacks:SetEnabled(enabled) end
     native.enabled = enabled
@@ -1257,7 +1270,7 @@ function iST:UpdateReminders()
             if eligible and settings.hideInCapitals and inCapital(now) then eligible = false end
         end
         local needsStacks = watch and watch.minimumStacks and stacks and stacks < watch.minimumStacks
-        local restingTime = kind == "WELL_RESTED" and not auraRestricted and GetSleepingBagTime(now, stacks or 0)
+        local restingTime = kind == "WELL_RESTED" and not auraRestricted and GetSleepingBagTime(now, stacks or 0, expires)
         local mealTime, drinking
         if kind == "WELL_FED" and not inCombat and not auraRestricted then
             mealTime, drinking = GetMealTime(now, active, expires)
@@ -1313,7 +1326,10 @@ function iST:UpdateReminders()
             local danger = not activityTime and (not active or needsStacks == true)
             local message
             if preview then message = title
-            elseif restingTime then message = L["ReminderRestingStacks"]:format(stacks or 0, RESTED_STACK_TARGET)
+            elseif restingTime then
+                local count = stacks or 0
+                local label = count >= RESTED_STACK_TARGET and "ReminderRefreshingWellRested" or "ReminderRestingStacks"
+                message = L[label]:format(count, RESTED_STACK_TARGET)
             elseif mealTime then message = L[drinking and "ReminderDrinking" or "ReminderEating"]
             elseif active and not needsStacks then message = string.format(L["ReminderRefreshBuff"], title)
             else message = MissingBuffMessage(kind, trackedPresent and "ANY" or settings.spell, title, stacks) end

@@ -2,6 +2,15 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.10.4 - Echo Displays & Reminders
+--------------------------------------------------------------------------------
+[ADDED] Show Echo stacks with movable lines in four styles. They turn red for Switch and green for Attack.
+[ADDED] Move and flip each Seal's Echo Sword separately. Choose whether to keep the inactive sword dimmed.
+[ADDED] Hide the nameplate Echo timer and keep the stack pips centered.
+[IMPROVED] The Cozy Sleeping Bag countdown now covers three-stack Well-Rested refreshes.
+[FIXED] Activating your own Aura clears the reminder when another Paladin supplies your tracked Aura.
+[FIXED] Hard casts of Turn Undead and Hammer of Wrath reset the swing timer on completion.
+
 v0.10.3 - Echo Swords & Generic Reminders
 --------------------------------------------------------------------------------
 [ADDED] Choose a vertical or horizontal layout for the movable Echo Sword.
