@@ -206,6 +206,16 @@ for canonicalName in pairs(iST.KNOWN_SEAL_NAMES) do
     iST.SEAL_NAME_ALIASES[canonicalName] = canonicalName
 end
 
+function iST:GetSealDisplayName(seal, spellID)
+    if not seal then return "" end
+    local baseID = self.SEAL_SPELL_IDS[seal]
+    if spellID and spellID ~= baseID then
+        local localizedName = GetLocalizedSpellName(spellID)
+        if localizedName then return localizedName end
+    end
+    return baseID and GetLocalizedSpellName(baseID, seal) or seal
+end
+
 local ignoredSealSpellIDs = {}
 
 function iST:ResolveSealCast(unit, castGUID, spellID)
@@ -271,14 +281,13 @@ iST.SWING_RESET_SPELLS = {
 }
 
 -- Instant versions can share the same spell ID. Reset only after a cast that started.
+iST.HammerOfWrathRanks = { 24239, 24274, 24275 }
 local castTimeSwingResetSpells = {
     [2878] = "Turn Undead", -- Rank 1
     [5627] = "Turn Undead", -- Rank 2
     [10326] = "Turn Undead", -- Rank 3
-    [24275] = "Hammer of Wrath", -- Rank 1
-    [24274] = "Hammer of Wrath", -- Rank 2
-    [24239] = "Hammer of Wrath", -- Rank 3
 }
+for _, spellID in ipairs(iST.HammerOfWrathRanks) do castTimeSwingResetSpells[spellID] = "Hammer of Wrath" end
 
 -- Runtime state is rebuilt on reload; only iSTSettings is saved.
 iST.State = {
@@ -832,7 +841,13 @@ function iST:UpdateMoveOutlines()
             wanted[self.CenterSwitchFrame] = true
         end
         for kind, frame in pairs(self.ReminderFrames or {}) do
-            if iSTSettings.reminders[kind].enabled then wanted[frame] = true end
+            if self:IsReminderEnabled(kind) then wanted[frame] = true end
+        end
+        local shield = self.ReminderFrames and self.ReminderFrames.HOLY_SHIELD
+        local arcs = shield and shield.chargeArcs
+        if arcs and arcs.editing and shield:IsShown() and arcs:IsShown() then
+            wanted[arcs.left] = true
+            wanted[arcs.right] = true
         end
     end
     self.MoveOutlines = self.MoveOutlines or {}
@@ -1816,6 +1831,62 @@ end
 
 
 -- Talent and seal tracking
+local function HasActiveTalentAPI()
+    return C_ClassTalents and C_ClassTalents.GetActiveConfigID
+        and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeNodes
+        and C_Traits.GetNodeInfo and C_Traits.GetEntryInfo
+        and C_Traits.GetDefinitionInfo
+end
+
+function iST:ReadActiveTalentSpells(stopAt)
+    if not HasActiveTalentAPI() then return end
+    local ok, spells, complete = pcall(function()
+        local known = {}
+        local configID = C_ClassTalents.GetActiveConfigID()
+        if IsSecret(configID) or not configID then return nil end
+        local config = configID and C_Traits.GetConfigInfo(configID)
+        if IsSecret(config) or not config then return nil end
+        if type(config.treeIDs) ~= "table" or #config.treeIDs == 0 then return nil end
+        local nodesSeen, incomplete = 0, false
+        for _, treeID in ipairs(config.treeIDs) do
+            local nodes = C_Traits.GetTreeNodes(treeID)
+            if IsSecret(nodes) or type(nodes) ~= "table" or #nodes == 0 then
+                nodes, incomplete = {}, true
+            end
+            for _, nodeID in ipairs(nodes) do
+                nodesSeen = nodesSeen + 1
+                local node = C_Traits.GetNodeInfo(configID, nodeID)
+                if IsSecret(node) or type(node) ~= "table" then
+                    node, incomplete = nil, true
+                end
+                local activeRank = node and (node.activeRank or node.currentRank
+                    or (type(node.activeEntry) == "table" and node.activeEntry.rank))
+                if IsSecret(activeRank) then
+                    incomplete = true
+                elseif node and (tonumber(activeRank) or 0) > 0 then
+                    local activeEntries = node.activeEntry and { node.activeEntry } or node.activeEntries or {}
+                    if #activeEntries == 0 then incomplete = true end
+                    for _, activeEntry in ipairs(activeEntries) do
+                        local entryID = type(activeEntry) == "table" and activeEntry.entryID or activeEntry
+                        local entry = entryID and C_Traits.GetEntryInfo(configID, entryID)
+                        local definition = entry and C_Traits.GetDefinitionInfo(entry.definitionID)
+                        local spellID = definition and definition.spellID
+                        if IsSecret(spellID) or not spellID then
+                            incomplete = true
+                        else
+                            known[spellID] = true
+                            if stopAt == spellID then return known end
+                        end
+                    end
+                end
+            end
+        end
+        if nodesSeen == 0 then return nil end
+        return known, not incomplete
+    end)
+    if ok then return spells, complete end
+end
+
 function iST:HasUnsealedWrath()
     -- A positive result stays valid until a talent event. A negative result
     -- may come from a talent tree that was still loading at login.
@@ -1823,47 +1894,11 @@ function iST:HasUnsealedWrath()
     local now = GetTime()
     if now < (self.State.NextWrathTalentCheck or 0) then return false end
     self.State.NextWrathTalentCheck = now + 1
+    if not HasActiveTalentAPI() then return false end
 
-    local activeTalentAPIAvailable = C_ClassTalents and C_ClassTalents.GetActiveConfigID
-        and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeNodes
-        and C_Traits.GetNodeInfo and C_Traits.GetEntryInfo
-        and C_Traits.GetDefinitionInfo
-    if not activeTalentAPIAvailable then return false end
-
-    -- If the configuration is missing or the lookup throws an error, try again later.
-    local ok, learned = pcall(function()
-        local configID = C_ClassTalents.GetActiveConfigID()
-        if IsSecret(configID) or not configID then return nil end
-        local config = configID and C_Traits.GetConfigInfo(configID)
-        if IsSecret(config) or not config then return nil end
-        if type(config.treeIDs) ~= "table" or #config.treeIDs == 0 then return nil end
-        local nodesSeen = 0
-        for _, treeID in ipairs(config.treeIDs) do
-            for _, nodeID in ipairs(C_Traits.GetTreeNodes(treeID) or {}) do
-                nodesSeen = nodesSeen + 1
-                local node = C_Traits.GetNodeInfo(configID, nodeID)
-                if IsSecret(node) then return nil end
-                local activeRank = node and (node.activeRank or node.currentRank
-                    or (type(node.activeEntry) == "table" and node.activeEntry.rank))
-                if IsSecret(activeRank) then return nil end
-                if node and (tonumber(activeRank) or 0) > 0 then
-                    local activeEntries = node.activeEntry and { node.activeEntry } or node.activeEntries or {}
-                    for _, activeEntry in ipairs(activeEntries) do
-                        local entryID = type(activeEntry) == "table" and activeEntry.entryID or activeEntry
-                        local entry = entryID and C_Traits.GetEntryInfo(configID, entryID)
-                        local definition = entry and C_Traits.GetDefinitionInfo(entry.definitionID)
-                        local spellID = definition and definition.spellID
-                        if not IsSecret(spellID) and spellID == UNSEALED_WRATH_TALENT_ID then
-                            return true
-                        end
-                    end
-                end
-            end
-        end
-        if nodesSeen == 0 then return nil end
-        return false
-    end)
-    if ok and learned ~= nil then
+    local known, complete = self:ReadActiveTalentSpells(UNSEALED_WRATH_TALENT_ID)
+    local learned = known and known[UNSEALED_WRATH_TALENT_ID] == true
+    if learned or complete then
         self.State.UnsealedWrathKnown = learned
         if not learned then self.State.NextWrathTalentCheck = now + 10 end
         if learned and self.State.Initialized and self.BarFrame then
@@ -1885,7 +1920,7 @@ function iST:HasUnsealedWrath()
             end
         end)
     end
-    return ok and learned == true
+    return learned == true
 end
 
 function iST:IsWrathTrackingEnabled()
@@ -2398,11 +2433,12 @@ function iST:UpdateSealDisplay()
 
     self:UpdateSealTimer()
 
-    if iSTSettings.showSealName and (previewSeal or self.State.CurrentSealName) then
-        bar.sealText:SetText(previewSeal or self.State.CurrentSealName)
-    else
-        bar.sealText:SetText("")
+    local label = ""
+    if iSTSettings.showSealName then
+        label = previewSeal and self:GetSealDisplayName(previewSeal)
+            or self:GetSealDisplayName(self.State.CurrentSealName, id)
     end
+    bar.sealText:SetText(label)
 end
 
 -- Refresh the latency label separately from the bar animation.
@@ -2441,7 +2477,7 @@ function iST:UpdateMoveSurfaceMouse()
     if self.ReminderFrames then
         for kind, frame in pairs(self.ReminderFrames) do
             local settings = iSTSettings.reminders and iSTSettings.reminders[kind]
-            pcall(frame.EnableMouse, frame, moving and settings ~= nil and settings.enabled == true)
+            pcall(frame.EnableMouse, frame, moving and settings ~= nil and self:IsReminderEnabled(kind) and frame:IsShown())
         end
     end
     for _, line in pairs(self.EchoSideLines or {}) do
@@ -2629,10 +2665,12 @@ function iST:RefreshTwistMacro()
         local intoSpellID = self.SEAL_SPELL_IDS[intoSeal]
         local displayFrom = fromSpellID and GetLocalizedSpellName(fromSpellID, fromSeal) or fromSeal
         local displayInto = intoSpellID and GetLocalizedSpellName(intoSpellID, intoSeal) or intoSeal
+        local resetLabel = L[iSTSettings.twistMacroResetOnCombat == false and "TwistMacroResetTime" or "TwistMacroResetCombat"]
         print(L["PrintPrefix"] .. Colors.iST .. string.format(
             L["MacroUpdated"],
             Colors.Yellow .. displayFrom .. Colors.iST,
-            Colors.Yellow .. displayInto .. Colors.iST
+            Colors.Yellow .. displayInto .. Colors.iST,
+            Colors.Yellow .. resetLabel .. Colors.iST
         ) .. Colors.Reset)
     end
 
@@ -2887,6 +2925,7 @@ end
 
 -- Game events
 local eventFrame = CreateFrame("Frame")
+local REMINDER_WORLD_SETTLE_SECONDS = 2
 local playerAuraEventsFiltered = false
 local pendingSwingResetCast
 
@@ -2909,7 +2948,14 @@ local function OnEvent(self, event, ...)
         return
     end
 
+    if event == "PLAYER_LEAVING_WORLD" then
+        iST.State.ReminderSoundResumeAt = math.huge
+        return
+    end
+
     if event == "PLAYER_ENTERING_WORLD" then
+        -- Mute before the bar refresh can read a partially loaded aura list.
+        iST.State.ReminderSoundResumeAt = GetTime() + REMINDER_WORLD_SETTLE_SECONDS
         pendingSwingResetCast = nil
         local combat = InCombatLockdown and InCombatLockdown()
         if not IsSecret(combat) then
@@ -3118,6 +3164,7 @@ for _, eventName in ipairs({
     "ADDON_LOADED",
     "PLAYER_LOGIN",
     "PLAYER_LOGOUT",
+    "PLAYER_LEAVING_WORLD",
     "PLAYER_ENTERING_WORLD",
     "PLAYER_SWING",
     "UNIT_COMBAT",

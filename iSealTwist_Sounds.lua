@@ -108,7 +108,7 @@ function iST:CheckCueSound(which)
     if not reminders then return end
     local kind = type(which) == "string" and which:upper() or ""
     local reminder = reminders[kind]
-    if reminder then
+    if reminder and reminder.soundChoice then
         local played = self:PlayCueSound(reminder.soundChoice)
         self:PrintToChat(string.format("[iST] %s sound check: %s playback %s.",
             kind, reminder.soundChoice, played and "OK" or "failed"))
@@ -116,7 +116,7 @@ function iST:CheckCueSound(which)
     end
 
     self:PrintToChat("[iST] Use /ist soundcheck <reminder> to preview any reminder listed below.")
-    for _, reminderKind in ipairs(self.ReminderKinds) do
+    for _, reminderKind in ipairs(self.BuffReminderKinds) do
         local settings = reminders[reminderKind]
         self:PrintToChat(string.format("[iST] %s sound: reminder=%s, low=%s, missing=%s.",
             reminderKind, tostring(settings.enabled == true), tostring(settings.soundExpiring == true),
@@ -125,10 +125,11 @@ function iST:CheckCueSound(which)
 end
 
 function iST:UpdateReminderSound(kind, settings, inCombat, eligible, visible, preview, known, active, warning)
-    if self.State.ReminderMatchComplete then return end
+    local resumeAt = self.State.ReminderSoundResumeAt
+    if self.State.ReminderMatchComplete or (resumeAt and GetTime() < resumeAt) then return end
     local stages = self.State.ReminderSoundStages
     if not stages then stages = {}; self.State.ReminderSoundStages = stages end
-    if not inCombat or not visible or not settings.enabled or not eligible then
+    if not inCombat or not settings.enabled then
         stages[kind] = nil
         return
     end
@@ -137,6 +138,8 @@ function iST:UpdateReminderSound(kind, settings, inCombat, eligible, visible, pr
     if preview or not known then return end
     local stage = not active and "missing" or warning and "expiring" or nil
     if stage == stages[kind] then return end
+    -- A visibility change cannot rearm a warning. A confirmed healthy buff can.
+    if stage and (not visible or not eligible) then return end
     local shouldPlay = (stage == "missing" and settings.soundMissing)
         or (stage == "expiring" and settings.soundExpiring)
     if shouldPlay and not self:CanPlayReminderSound() then return end

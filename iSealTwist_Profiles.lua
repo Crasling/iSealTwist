@@ -4,7 +4,6 @@ local _, iST = ...
 
 local PREFIX = "iST1"
 local MAX_CODE_LENGTH = 32000
-local MAX_FIELDS = 300
 local MAX_PROFILES = 30
 local MAIN_NAME = "Main"
 local PREVIOUS_NAME = "Previous setup"
@@ -15,6 +14,8 @@ local POSITION_TEMPLATES = {
     verticalSwordPoint = { 0, 0 },
     echoSideLineLeftPoint = { 0, 0 },
     echoSideLineRightPoint = { 0, 0 },
+    holyShieldChargeArcLeftPoint = { 0, 0 },
+    holyShieldChargeArcRightPoint = { 0, 0 },
     verticalSwordSeal1Point = { 0, 0 },
     verticalSwordSeal2Point = { 0, 0 },
 }
@@ -22,6 +23,7 @@ local ANCHORS = { CENTER = true, TOP = true, BOTTOM = true, LEFT = true, RIGHT =
     TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
 local NUMBER_LIMITS = {
     echoSideLineHeight = { 60, 240 },
+    ["reminders.HOLY_SHIELD.chargeArcScale"] = { 0.5, 1.5 },
     barWidth = { 100, 500 }, barHeight = { 15, 50 }, sealIconSize = { 16, 64 },
     swingTextSize = { 8, 28 }, stackCounterTextSize = { 10, 50 },
     wrathCircleSize = { 10, 50 }, playerPipSize = { 10, 50 },
@@ -43,9 +45,15 @@ local RETIRED_FIELDS = {
     ["worldEchoCuePoint.1"] = "number", ["worldEchoCuePoint.2"] = "number",
     soundThreeStacks = "boolean", soundThreeStacksChoice = "string", echoSoundTrigger = "string",
 }
+for _, kind in ipairs(iST.AbilityReminderKinds) do
+    local prefix = "reminders." .. kind .. "."
+    RETIRED_FIELDS[prefix .. "hideOnTaxi"] = "boolean"
+    RETIRED_FIELDS[prefix .. "hideWhileDead"] = "boolean"
+    RETIRED_FIELDS[prefix .. "hideInCapitals"] = "boolean"
+end
 
 local function Schema()
-    local schema = {}
+    local schema, fieldCount = {}, 0
     local function add(path, value, optional)
         if type(value) == "table" then
             for key, child in pairs(value) do
@@ -53,13 +61,14 @@ local function Schema()
             end
         else
             schema[path] = { kind = type(value), default = value, optional = optional }
+            fieldCount = fieldCount + 1
         end
     end
     for key, value in pairs(iST.SettingsDefault) do add(key, value, false) end
     add("sealBarColors", iST.SealBarColorDefaults, false)
     add("reminders", iST.ReminderDefaults, false)
     for key, value in pairs(POSITION_TEMPLATES) do add(key, value, true) end
-    return schema
+    return schema, fieldCount
 end
 
 local function GetPath(root, path)
@@ -189,10 +198,15 @@ local function Decode(code)
     if #code > MAX_CODE_LENGTH then return nil, ImportError(2, "Settings code is too long.") end
     local countText, checksumText, body = code:match("^" .. PREFIX .. ":(%d+):(%d+);(.+)$")
     local count = tonumber(countText)
-    if not count or count < 1 or count > MAX_FIELDS or Checksum(body) ~= tonumber(checksumText) then
+    if not count or count < 1 or Checksum(body) ~= tonumber(checksumText) then
         return nil, ImportError(3, "Invalid or incomplete iST settings code.")
     end
-    local schema, values, seen, found = Schema(), {}, {}, 0
+    local schema, maxFields = Schema()
+    for path in pairs(RETIRED_FIELDS) do
+        if not schema[path] then maxFields = maxFields + 1 end
+    end
+    if count > maxFields then return nil, ImportError(3, "Invalid or incomplete iST settings code.") end
+    local values, seen, found = {}, {}, 0
     for field in body:gmatch("[^;]+") do
         local encodedPath, kind, encodedValue = field:match("^([^=]+)=([bns]):(.*)$")
         local path = encodedPath and Unescape(encodedPath)

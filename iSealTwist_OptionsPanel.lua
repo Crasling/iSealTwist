@@ -9,6 +9,7 @@ local BACKDROP_TEMPLATE = "BackdropTemplate"
 local CHECKBOX_TEMPLATE = InterfaceOptionsCheckButtonTemplate and "InterfaceOptionsCheckButtonTemplate" or "UICheckButtonTemplate"
 local iconPath = iST.AddonPath .. "Images\\Logo_iST.blp"
 local ORANGE = { 1, 0.59, 0.09 }
+local DESCRIPTION_COLOR = { 0.75, 0.71, 0.64 }
 local openDropdown
 
 local function DisplayVisibilityOptions()
@@ -180,6 +181,9 @@ local SETTING_DESCRIPTIONS = {
     [L["ReminderShowIcon"]] = L["ReminderShowIconDesc"],
     [L["ReminderShowTime"]] = L["ReminderShowTimeDesc"],
     [L["ReminderScale"]] = L["ReminderScaleDesc"],
+    [L["AbilityDisplayScale"]] = L["AbilityDisplayScaleDesc"],
+    [L["AbilityDisplayChargeArcSize"]] = L["AbilityDisplayChargeArcSizeDesc"],
+    [L["AbilityDisplayChargeArcColor"]] = L["AbilityDisplayChargeArcColorDesc"],
     [L["ReminderSoundExpiring"]] = L["ReminderSoundExpiringDesc"],
     [L["ReminderSoundMissing"]] = L["ReminderSoundMissingDesc"],
     [L["SoundChoice"]] = L["SoundChoiceDesc"],
@@ -211,6 +215,12 @@ local SETTING_DESCRIPTIONS = {
     [L["DebugMode"]] = L["DebugModeDesc"],
 }
 
+local function SetDescriptionText(label, text)
+    if Colors.Gray then text = text:gsub("^" .. Colors.Gray .. "(.*)|r$", "%1") end
+    label:SetTextColor(unpack(DESCRIPTION_COLOR))
+    label:SetText(text)
+end
+
 local function CreateSettingDescription(parent, text, xOffset, yOffset, width)
     if not text or text == "" then return nil, yOffset end
     local description = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -218,7 +228,7 @@ local function CreateSettingDescription(parent, text, xOffset, yOffset, width)
     description:SetWidth(width)
     description:SetJustifyH("LEFT")
     description:SetWordWrap(true)
-    description:SetText(text)
+    SetDescriptionText(description, text)
     return description, yOffset - math.max(12, description:GetStringHeight()) - 8
 end
 
@@ -837,7 +847,11 @@ local function CreateInfoText(parent, text, yOffset, fontObj)
     fs:SetWidth(parent:GetWidth() - 50)
     fs:SetJustifyH("LEFT")
     fs:SetWordWrap(true)
-    fs:SetText(text)
+    if fontObj == "GameFontDisableSmall" then
+        SetDescriptionText(fs, text)
+    else
+        fs:SetText(text)
+    end
     local height = fs:GetStringHeight()
     if height < 14 then height = 14 end
     return fs, yOffset - height - 4
@@ -1087,6 +1101,27 @@ function iST:CreateOptionsPanel()
     StyleSettingsSurface(sidebar)
     settingsFrame.sidebar = sidebar
 
+    local sidebarScroll = CreateFrame("ScrollFrame", nil, sidebar, "UIPanelScrollFrameTemplate")
+    sidebarScroll:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 3, -4)
+    sidebarScroll:SetPoint("BOTTOMRIGHT", sidebar, "BOTTOMRIGHT", -17, 4)
+    StyleSettingsScroll(sidebarScroll)
+    local sidebarContent = CreateFrame("Frame", nil, sidebarScroll)
+    sidebarContent:SetSize(sidebarWidth - 20, 1)
+    sidebarScroll:SetScrollChild(sidebarContent)
+
+    local function UpdateSidebarScroll(offset)
+        local maximum = math.max(0, sidebarContent:GetHeight() - sidebarScroll:GetHeight())
+        sidebarScroll:SetVerticalScroll(math.max(0, math.min(offset, maximum)))
+        sidebarScroll:EnableMouseWheel(maximum > 0)
+        if sidebarScroll.ScrollBar then sidebarScroll.ScrollBar:SetShown(maximum > 0) end
+    end
+    sidebarScroll:SetScript("OnMouseWheel", function(self, delta)
+        UpdateSidebarScroll(self:GetVerticalScroll() - delta * 30)
+    end)
+    sidebarScroll:HookScript("OnSizeChanged", function(self)
+        UpdateSidebarScroll(self:GetVerticalScroll())
+    end)
+
     local footer = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     footer:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 14, 11)
     footer:SetText(L["SettingsSavedAutomatically"])
@@ -1119,6 +1154,7 @@ function iST:CreateOptionsPanel()
             { key = "swingBar", title = L["TabSwingBar"], summary = L["SettingsSwingBarSummary"], preview = true },
             { key = "timers", title = L["TabTimers"], summary = L["SettingsTimersSummary"], preview = true },
             { key = "stacks", title = L["TabStacks"], summary = L["SettingsStacksSummary"], preview = true },
+            { key = "abilities", title = L["TabAbilityDisplays"], summary = L["SettingsAbilityDisplaysSummary"] },
             { key = "swords", title = L["TabSwords"], summary = L["SettingsSwordsSummary"], preview = true },
             { key = "nameplate", title = L["TabNameplate"], summary = L["SettingsNameplateSummary"] },
             { key = "colors", title = L["TabSharedColors"], summary = L["SettingsSharedColorsSummary"], preview = true },
@@ -1132,7 +1168,7 @@ function iST:CreateOptionsPanel()
             { key = "profiles", title = L["TabProfiles"], summary = L["SettingsProfilesSummary"] },
             { key = "about", title = L["TabAbout"], summary = L["SettingsAboutSummary"] },
         },
-        { title = L["SidebarOtherAddons"],
+        { title = L["SidebarOtherAddons"], collapsed = true,
             { key = "iWR", title = L["TabIWRPromo"] },
             { key = "iNIF", title = L["TabINIFPromo"] },
             { key = "iRC", title = L["TabIRCPromo"] },
@@ -1156,12 +1192,15 @@ function iST:CreateOptionsPanel()
         local page = pages[pageKey]
         if not page.container then
             page.container = CreateFrame("Frame", nil, contentArea)
+            page.container:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 5, -62)
+            page.container:SetPoint("BOTTOMRIGHT", contentArea, "BOTTOMRIGHT", -5, 5)
             page.container:Hide()
         end
+        if sectionTitle then sectionTitle = SearchText(sectionTitle) end
         local container = page.container
 
         local scrollFrame = CreateFrame("ScrollFrame", nil, container, "UIPanelScrollFrameTemplate")
-        scrollFrame:SetPoint("TOPLEFT", container, "TOPLEFT", 0, sectionTitle and -38 or 0)
+        scrollFrame:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
         scrollFrame:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -22, 0)
 
         StyleSettingsScroll(scrollFrame)
@@ -1203,14 +1242,22 @@ function iST:CreateOptionsPanel()
 
     local generalContent = CreateTabContent("general")
     local pairContent = CreateTabContent("sealPair")
-    local swingContent = CreateTabContent("swingBar")
+    local swingVisibilityContent = CreateTabContent("swingBar", L["SectionBarVisibility"])
+    local swingAppearanceContent = CreateTabContent("swingBar", L["SectionBarAppearance"])
+    local swingTextContent = CreateTabContent("swingBar", L["SectionBarInformation"])
+    local swingColorsContent = CreateTabContent("swingBar", L["SectionBarColors"])
     local timersContent = CreateTabContent("timers")
-    local stacksContent = CreateTabContent("stacks")
-    local swordsContent = CreateTabContent("swords")
+    local counterContent = CreateTabContent("stacks", L["SectionStackCounter"])
+    local pipsContent = CreateTabContent("stacks", L["SettingsPipsTab"])
+    local sideLinesContent = CreateTabContent("stacks", L["SectionEchoSideLines"])
+    local barSwordContent = CreateTabContent("swords", L["SectionBarSword"])
+    local echoSwordContent = CreateTabContent("swords", L["SectionVerticalSword"])
     local nameplateContent = CreateTabContent("nameplate")
     local colorsContent = CreateTabContent("colors")
     local messagesContent = CreateTabContent("messages")
-    local profilesContent = CreateTabContent("profiles")
+    local profilesContent = CreateTabContent("profiles", L["SectionSavedProfiles"])
+    local shareContent = CreateTabContent("profiles", L["SectionShareSetup"])
+    local presetsContent = CreateTabContent("profiles", L["SectionStarterProfiles"])
     local aboutContent = CreateTabContent("about")
     local iWRContent = CreateTabContent("iWR")
     local iNIFContent = CreateTabContent("iNIF")
@@ -1218,11 +1265,14 @@ function iST:CreateOptionsPanel()
     local reminderContents, soundContents = {}, {}
     local genericRemindersContent = CreateTabContent("reminders", L["TabGenericReminders"])
     local genericSoundsContent = CreateTabContent("sounds", L["TabGenericReminders"])
-    for _, kind in ipairs(iST.ReminderKinds) do
+    for _, kind in ipairs(iST.BuffReminderKinds) do
         local title = iST:GetReminderTitle(kind)
         local generic = iST.GenericReminderKinds[kind]
         reminderContents[kind] = generic and genericRemindersContent or CreateTabContent("reminders", title)
         soundContents[kind] = generic and genericSoundsContent or CreateTabContent("sounds", title)
+    end
+    for _, kind in ipairs(iST.AbilityReminderKinds) do
+        reminderContents[kind] = CreateTabContent("abilities", iST:GetReminderTitle(kind))
     end
     local genericReminderLabels = {
         WELL_FED = { "ReminderEnableWellFed", "ReminderWellFedDesc" },
@@ -1230,15 +1280,12 @@ function iST:CreateOptionsPanel()
         WELL_RESTED = { "ReminderEnableWellRested", "ReminderWellRestedDesc" },
     }
 
-    local previewSpace
-    local function LayoutPreviewSpace(height)
-        if height == previewSpace then return end
-        previewSpace = height
-        for _, page in pairs(pages) do
-            local container = page.container
-            container:ClearAllPoints()
-            container:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 5, -62 - height)
-            container:SetPoint("BOTTOMRIGHT", contentArea, "BOTTOMRIGHT", -5, 5)
+    local function LayoutPageContent(page, previewHeight)
+        local topInset = (page.tabsHeight or 0) + previewHeight
+        if page.topInset == topInset then return end
+        page.topInset = topInset
+        for _, section in ipairs(page.sections) do
+            section.content.settingsScroll:SetPoint("TOPLEFT", page.container, "TOPLEFT", 0, -topInset)
         end
     end
 
@@ -1246,11 +1293,12 @@ function iST:CreateOptionsPanel()
     local activePage = "general"
     local previewSeal = iSTSettings.twistFromSeal
 
-    local function LayoutSidebar()
+    local function LayoutSidebar(revealSelection)
         local y = -8
+        local selectedTop, selectedBottom
         for _, group in ipairs(sidebarGroups) do
             local header = group.header
-            header:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 6, y)
+            header:SetPoint("TOPLEFT", sidebarContent, "TOPLEFT", 3, y)
             header.toggle:SetText(group.collapsed and "+" or "-")
             header.bg:SetShown(group.collapsed == true and pages[activePage].sidebarGroup == group)
             y = y - header:GetHeight()
@@ -1258,18 +1306,30 @@ function iST:CreateOptionsPanel()
                 local button = sidebarButtons[page.key]
                 button:SetShown(not group.collapsed)
                 if not group.collapsed then
-                    button:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 6, y)
+                    button:SetPoint("TOPLEFT", sidebarContent, "TOPLEFT", 3, y)
+                    if revealSelection and page.key == activePage then
+                        selectedTop, selectedBottom = -y, -y + button:GetHeight()
+                    end
                     y = y - 25
                 end
             end
         end
+        sidebarContent:SetHeight(-y + 4)
+        sidebarScroll:UpdateScrollChildRect()
+        local offset = sidebarScroll:GetVerticalScroll()
+        if selectedTop and selectedTop < offset then
+            offset = selectedTop
+        elseif selectedBottom and selectedBottom > offset + sidebarScroll:GetHeight() then
+            offset = selectedBottom - sidebarScroll:GetHeight()
+        end
+        UpdateSidebarScroll(offset)
     end
 
     local function ShowTab(key, section)
         local page = pages[key]
         if key ~= activePage then page.sidebarGroup.collapsed = false end
         activePage = key
-        LayoutSidebar()
+        LayoutSidebar(true)
         page.activeSection = section or page.activeSection or page.sections[1]
         RefreshAvailability()
         if settingsFrame.CustomCuePopup then settingsFrame.CustomCuePopup:Hide() end
@@ -1277,11 +1337,21 @@ function iST:CreateOptionsPanel()
         openDropdown = nil
         if settingsFrame.CloseSearch then settingsFrame.CloseSearch() end
         pageHeader.title:SetText(sidebarButtons[key].text:GetText())
-        pageHeader.subtitle:SetText(page.summary or L["SettingsCompanionSummary"])
+        SetDescriptionText(pageHeader.subtitle, page.summary or L["SettingsCompanionSummary"])
         for _, item in ipairs(page.sections) do
             local selected = item == page.activeSection
             item.content.settingsScroll:SetShown(selected)
-            if item.accent then item.accent:SetShown(selected) end
+            if item.tab then
+                item.tab.selected:SetShown(selected)
+                item.tab.accent:SetShown(selected)
+                if selected then
+                    item.tab:SetBackdropBorderColor(0.52, 0.37, 0.17, 0.95)
+                    item.tab.label:SetTextColor(1, 0.81, 0.36)
+                else
+                    item.tab:SetBackdropBorderColor(0.31, 0.24, 0.15, 0.85)
+                    item.tab.label:SetTextColor(0.82, 0.76, 0.66)
+                end
+            end
         end
         for pageKey, item in pairs(pages) do
             item.container:SetShown(pageKey == key)
@@ -1304,18 +1374,46 @@ function iST:CreateOptionsPanel()
 
     for _, page in pairs(pages) do
         if #page.sections > 1 then
-            local width = math.floor((contentWidth - 20 - 6 * (#page.sections - 1)) / #page.sections)
-            for index, section in ipairs(page.sections) do
-                local button = CreateSettingsButtonAt(page.container, section.title, width,
-                    10 + (index - 1) * (width + 6), -3, function() ShowTab(page.key, section) end, true)
-                local accent = button:CreateTexture(nil, "ARTWORK")
-                accent:SetHeight(2)
-                accent:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 1, 1)
-                accent:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
-                accent:SetColorTexture(ORANGE[1], 0.65, 0.16, 1)
-                accent:Hide()
-                section.accent = accent
+            local x, y = 10, 0
+            for _, section in ipairs(page.sections) do
+                local button = CreateFrame("Button", nil, page.container, BACKDROP_TEMPLATE)
+                button.label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                button.label:SetPoint("CENTER")
+                button.label:SetText(section.title)
+                local width = math.min(contentWidth - 20, math.max(60, math.ceil(button.label:GetStringWidth()) + 24))
+                if x + width > contentWidth - 10 then x, y = 10, y - 30 end
+                button.label:SetWidth(width - 12)
+                button.label:SetWordWrap(false)
+                button:SetSize(width, 26)
+                button:SetPoint("TOPLEFT", page.container, "TOPLEFT", x, y)
+                button:SetScript("OnClick", function() ShowTab(page.key, section) end)
+                button:SetBackdrop(PANEL_BACKDROP)
+                button:SetBackdropColor(0.065, 0.054, 0.04, 0.92)
+
+                button.selected = button:CreateTexture(nil, "ARTWORK")
+                button.selected:SetPoint("TOPLEFT", button, "TOPLEFT", 1, -1)
+                button.selected:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
+                button.selected:SetColorTexture(0.25, 0.16, 0.06, 0.8)
+
+                local hover = button:CreateTexture(nil, "HIGHLIGHT")
+                hover:SetPoint("TOPLEFT", button, "TOPLEFT", 1, -1)
+                hover:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
+                hover:SetColorTexture(1, 0.81, 0.36, 0.12)
+
+                button.accent = button:CreateTexture(nil, "ARTWORK", nil, 1)
+                button.accent:SetHeight(2)
+                button.accent:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT")
+                button.accent:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT")
+                button.accent:SetColorTexture(1, 0.65, 0.16, 1)
+                section.tab = button
+                x = x + width + 4
             end
+            local divider = page.container:CreateTexture(nil, "BORDER")
+            divider:SetHeight(1)
+            divider:SetPoint("TOPLEFT", page.container, "TOPLEFT", 10, y - 31)
+            divider:SetPoint("TOPRIGHT", page.container, "TOPRIGHT", -10, y - 31)
+            divider:SetColorTexture(0.37, 0.28, 0.15, 0.65)
+            page.tabsHeight = 39 - y
         end
     end
 
@@ -1552,8 +1650,8 @@ function iST:CreateOptionsPanel()
     end)
 
     for _, group in ipairs(sidebarGroups) do
-        local header = CreateFrame("Button", nil, sidebar)
-        header:SetSize(sidebarWidth - 12, 17)
+        local header = CreateFrame("Button", nil, sidebarContent)
+        header:SetSize(sidebarContent:GetWidth() - 6, 17)
         group.header = header
 
         local headerText = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1574,8 +1672,8 @@ function iST:CreateOptionsPanel()
         end)
 
         for _, page in ipairs(group) do
-            local btn = CreateFrame("Button", nil, sidebar)
-            btn:SetSize(sidebarWidth - 12, 24)
+            local btn = CreateFrame("Button", nil, sidebarContent)
+            btn:SetSize(sidebarContent:GetWidth() - 6, 24)
 
             local bg = btn:CreateTexture(nil, "BACKGROUND")
             bg:SetAllPoints(btn)
@@ -1592,6 +1690,9 @@ function iST:CreateOptionsPanel()
 
             local text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
             text:SetPoint("LEFT", btn, "LEFT", 14, 0)
+            text:SetPoint("RIGHT", btn, "RIGHT", -5, 0)
+            text:SetJustifyH("LEFT")
+            text:SetWordWrap(false)
             text:SetText(page.title)
             btn.text = text
 
@@ -1608,9 +1709,7 @@ function iST:CreateOptionsPanel()
     -- Shared preview for pages that change the swing bar or its attached displays.
     do
         local echoPreview = CreateFrame("Frame", nil, contentArea, BACKDROP_TEMPLATE)
-        echoPreview:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 20, -62)
-        echoPreview:SetPoint("TOPRIGHT", contentArea, "TOPRIGHT", -20, -62)
-        echoPreview:SetHeight(206)
+        echoPreview:Hide()
         StyleSettingsSurface(echoPreview)
         local previewTitle = echoPreview:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         previewTitle:SetPoint("TOPLEFT", echoPreview, "TOPLEFT", 14, -10)
@@ -1621,7 +1720,7 @@ function iST:CreateOptionsPanel()
         previewNote:SetPoint("BOTTOMLEFT", echoPreview, "BOTTOMLEFT", 14, 11)
         previewNote:SetPoint("BOTTOMRIGHT", echoPreview, "BOTTOMRIGHT", -14, 11)
         previewNote:SetJustifyH("LEFT")
-        previewNote:SetText(L["EchoSetupPreviewDesc"])
+        SetDescriptionText(previewNote, L["EchoSetupPreviewDesc"])
         local previewBar = CreateFrame("Frame", nil, previewBody, BACKDROP_TEMPLATE)
         previewBar:SetPoint("CENTER", echoPreview, "CENTER", 0, -31)
         previewBar:SetBackdrop({ edgeFile = "Interface\\BUTTONS\\WHITE8X8", edgeSize = 1 })
@@ -1737,7 +1836,7 @@ function iST:CreateOptionsPanel()
             speed:SetShown(iSTSettings.showWeaponSpeed)
             remaining:SetShown(iSTSettings.showSwingRemaining)
             latency:SetShown(showBar and iSTSettings.showLatency)
-            sealName:SetText(source or "")
+            sealName:SetText(iST:GetSealDisplayName(source))
             sealName:SetFont(fontPath, iSTSettings.sealTextSize or 10, "OUTLINE")
             sealName:SetShown(showBar and iSTSettings.showSealName)
             sealRing:SetSize(iconSize + 8, iconSize + 8)
@@ -1817,34 +1916,40 @@ function iST:CreateOptionsPanel()
             counter:SetPoint("BOTTOM", previewBar, "TOP", 0, iST:GetAttachedStackCounterOffset())
         end
         settingsFrame.RefreshEchoPreview = RefreshEchoPreview
-        local previewToggle = CreateFrame("Button", nil, echoPreview, BACKDROP_TEMPLATE)
+        local previewToggle = CreateFrame("Button", nil, pageHeader, BACKDROP_TEMPLATE)
         previewToggle:SetSize(110, 24)
-        previewToggle:SetPoint("TOPRIGHT", echoPreview, "TOPRIGHT", -8, -5)
+        previewToggle:SetPoint("TOPRIGHT", pageHeader, "TOPRIGHT", -20, -7)
         StyleSettingsButton(previewToggle)
-        local previewCollapsed = false
+        local previewExpanded = false
         local function UpdatePreviewLayout()
-            local visible = pages[activePage].preview == true
-            echoPreview:SetShown(visible)
-            local swordLift = iST:GetSwordImagePipLift()
-            local expandedHeight = math.max(206, 135 + 2 * swordLift
-                + (iSTSettings.showStackCounter and (iSTSettings.stackCounterTextSize or 16) or 0)
-                + (iSTSettings.showStackCircles and (iSTSettings.wrathCircleSize or 18) or 0),
-                130 + (iSTSettings.barHeight or 25)
-                + 2 * iST:GetSwordImageTextOffset(previewBar, iST:UsesSwordImages()))
-            echoPreview:SetHeight(previewCollapsed and 34 or expandedHeight)
-            previewBody:SetShown(not previewCollapsed)
-            previewToggle:SetText(previewCollapsed and L["ShowPreview"] or L["HidePreview"])
-            LayoutPreviewSpace(visible and echoPreview:GetHeight() + 10 or 0)
-            if visible and not previewCollapsed then RefreshEchoPreview() end
+            local page = pages[activePage]
+            local visible = page.preview and previewExpanded
+            previewToggle:SetShown(page.preview == true)
+            previewToggle:SetText(previewExpanded and L["HidePreview"] or L["ShowPreview"])
+            local height = 0
+            if visible then
+                local swordLift = iST:GetSwordImagePipLift()
+                height = math.max(206, 135 + 2 * swordLift
+                    + (iSTSettings.showStackCounter and (iSTSettings.stackCounterTextSize or 16) or 0)
+                    + (iSTSettings.showStackCircles and (iSTSettings.wrathCircleSize or 18) or 0),
+                    130 + (iSTSettings.barHeight or 25)
+                    + 2 * iST:GetSwordImageTextOffset(previewBar, iST:UsesSwordImages()))
+                local top = -62 - (page.tabsHeight or 0)
+                echoPreview:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 20, top)
+                echoPreview:SetPoint("TOPRIGHT", contentArea, "TOPRIGHT", -20, top)
+                echoPreview:SetHeight(height)
+                RefreshEchoPreview()
+            end
+            echoPreview:SetShown(visible == true)
+            LayoutPageContent(page, visible and height + 10 or 0)
             if settingsFrame.RefreshPlayerPipPreview then settingsFrame.RefreshPlayerPipPreview() end
         end
         settingsFrame.UpdatePreviewLayout = UpdatePreviewLayout
         previewToggle:SetScript("OnClick", function()
-            previewCollapsed = not previewCollapsed
+            previewExpanded = not previewExpanded
             UpdatePreviewLayout()
         end)
         UpdatePreviewLayout()
-        echoPreview:SetScript("OnShow", RefreshEchoPreview)
         RefreshEchoPreview()
     end
 
@@ -1910,6 +2015,7 @@ function iST:CreateOptionsPanel()
                 iSTSettings.barFont = value
                 iST:ApplyBarTypography()
                 iST:UpdateWrathDisplay()
+                iST:UpdateReminders()
                 settingsFrame.UpdatePreviewLayout()
             end,
             10)
@@ -2167,9 +2273,8 @@ function iST:CreateOptionsPanel()
     -- Swing bar appearance, information, and color modes.
     do
         local y = -10
-        _, y = CreateSectionHeader(swingContent, L["SectionBarVisibility"], y)
         local swingBarCheckbox
-        swingBarCheckbox, y = CreateSettingsCheckbox(swingContent, L["ShowSwingBar"], L["ShowSwingBarDesc"], y,
+        swingBarCheckbox, y = CreateSettingsCheckbox(swingVisibilityContent, L["ShowSwingBar"], L["ShowSwingBarDesc"], y,
             function() return iSTSettings.showSwingBar end,
             function(value)
                 if CombatLocked() then return end
@@ -2180,14 +2285,26 @@ function iST:CreateOptionsPanel()
             end)
         DependsOn(swingBarCheckbox, CombatReason)
 
-        _, y = CreateSettingsDropdown(swingContent, L["BarVisibility"], y, 250,
+        _, y = CreateSettingsDropdown(swingVisibilityContent, L["BarVisibility"], y, 250,
             DisplayVisibilityOptions,
             function() return iSTSettings.barVisibility end,
             function(value) iSTSettings.barVisibility = value; iST:UpdateBarVisibility() end)
 
-        _, y = CreateSectionHeader(swingContent, L["SectionBarAppearance"], y)
+        _, y = CreateSectionHeader(swingVisibilityContent, L["SectionPosition"], y)
+        CreateSettingsButtonAt(swingVisibilityContent, L["CenterHorizontally"], 170, 20, y, function()
+            iST:CenterBarHorizontally()
+        end)
+        CreateSettingsButtonAt(swingVisibilityContent, L["ResetPosition"], 140, 198, y, function()
+            iST:ResetBarPosition()
+        end)
+        y = y - 36
 
-        _, y = CreateSettingsDropdown(swingContent, L["BarStyle"], y, 220,
+        swingVisibilityContent:SetHeight(math.abs(y) + 10)
+    end
+
+    do
+        local y = -10
+        _, y = CreateSettingsDropdown(swingAppearanceContent, L["BarStyle"], y, 220,
             function()
                 return {
                     { value = "CLASSIC", text = L["BarStyleClassic"] },
@@ -2203,7 +2320,7 @@ function iST:CreateOptionsPanel()
                 settingsFrame.UpdatePreviewLayout()
             end)
 
-        _, y = CreateSettingsDropdown(swingContent, L["BarTexture"], y, 220,
+        _, y = CreateSettingsDropdown(swingAppearanceContent, L["BarTexture"], y, 220,
             function()
                 return {
                     { value = "BLIZZARD", text = L["BarTextureBlizzard"] },
@@ -2223,7 +2340,7 @@ function iST:CreateOptionsPanel()
                 settingsFrame.UpdatePreviewLayout()
             end)
 
-        _, y = CreateCustomSlider(swingContent, L["BarWidth"], y, 150, 500, 10,
+        _, y = CreateCustomSlider(swingAppearanceContent, L["BarWidth"], y, 150, 500, 10,
             function() return iSTSettings.barWidth end,
             function(v)
                 iSTSettings.barWidth = v
@@ -2237,7 +2354,7 @@ function iST:CreateOptionsPanel()
             function(v) return v .. "px" end
         )
 
-        _, y = CreateCustomSlider(swingContent, L["BarHeight"], y, 15, 50, 1,
+        _, y = CreateCustomSlider(swingAppearanceContent, L["BarHeight"], y, 15, 50, 1,
             function() return iSTSettings.barHeight end,
             function(v)
                 iSTSettings.barHeight = v
@@ -2255,8 +2372,12 @@ function iST:CreateOptionsPanel()
             function(v) return v .. "px" end
         )
 
-        _, y = CreateSectionHeader(swingContent, L["SectionBarInformation"], y)
-        _, y = CreateSettingsCheckbox(swingContent, L["ShowWeaponSpeed"], L["ShowWeaponSpeedDesc"], y,
+        swingAppearanceContent:SetHeight(math.abs(y) + 10)
+    end
+
+    do
+        local y = -10
+        _, y = CreateSettingsCheckbox(swingTextContent, L["ShowWeaponSpeed"], L["ShowWeaponSpeedDesc"], y,
             function() return iSTSettings.showWeaponSpeed end,
             function(v)
                 iSTSettings.showWeaponSpeed = v
@@ -2265,7 +2386,7 @@ function iST:CreateOptionsPanel()
             end
         )
 
-        _, y = CreateSettingsCheckbox(swingContent, L["ShowSwingRemaining"], L["ShowSwingRemainingDesc"], y,
+        _, y = CreateSettingsCheckbox(swingTextContent, L["ShowSwingRemaining"], L["ShowSwingRemainingDesc"], y,
             function() return iSTSettings.showSwingRemaining end,
             function(v)
                 iSTSettings.showSwingRemaining = v
@@ -2274,7 +2395,7 @@ function iST:CreateOptionsPanel()
             end)
 
         local swingTextSizeSlider
-        swingTextSizeSlider, y = CreateCustomSlider(swingContent, L["SwingTextSize"], y, 8, 28, 1,
+        swingTextSizeSlider, y = CreateCustomSlider(swingTextContent, L["SwingTextSize"], y, 8, 28, 1,
             function() return iSTSettings.swingTextSize end,
             function(v)
                 iSTSettings.swingTextSize = v
@@ -2289,7 +2410,7 @@ function iST:CreateOptionsPanel()
             end
         end)
 
-        _, y = CreateSettingsCheckbox(swingContent, L["ShowLatency"], L["ShowLatencyDesc"], y,
+        _, y = CreateSettingsCheckbox(swingTextContent, L["ShowLatency"], L["ShowLatencyDesc"], y,
             function() return iSTSettings.showLatency end,
             function(v)
                 iSTSettings.showLatency = v
@@ -2299,7 +2420,7 @@ function iST:CreateOptionsPanel()
         )
 
         local latencyTextSizeSlider
-        latencyTextSizeSlider, y = CreateCustomSlider(swingContent, L["LatencyTextSize"], y, 8, 20, 1,
+        latencyTextSizeSlider, y = CreateCustomSlider(swingTextContent, L["LatencyTextSize"], y, 8, 20, 1,
             function() return iSTSettings.latencyTextSize end,
             function(v)
                 iSTSettings.latencyTextSize = v
@@ -2310,16 +2431,19 @@ function iST:CreateOptionsPanel()
         )
         DependsOn(latencyTextSizeSlider, RequireOption("showLatency", "ShowLatency"))
 
-        _, y = CreateSectionHeader(swingContent, L["SectionBarColors"], y)
+        swingTextContent:SetHeight(math.abs(y) + 10)
+    end
 
-        y = AddColorEditor(swingContent, L["ColorBar"], y,
+    do
+        local y = -10
+        y = AddColorEditor(swingColorsContent, L["ColorBar"], y,
             function() return iSTSettings.barColor end, function()
                 iST:UpdateWrathDisplay()
                 settingsFrame.UpdatePreviewLayout()
             end)
 
         local wrongSealCheckbox
-        wrongSealCheckbox, y = CreateSettingsCheckbox(swingContent, L["HighlightWrongSeal"],
+        wrongSealCheckbox, y = CreateSettingsCheckbox(swingColorsContent, L["HighlightWrongSeal"],
             L["HighlightWrongSealDesc"], y,
             function() return iSTSettings.highlightWrongSeal end,
             function(value)
@@ -2327,19 +2451,19 @@ function iST:CreateOptionsPanel()
                 iST:UpdateWrathDisplay()
             end)
         DependsOn(wrongSealCheckbox, CombatReason)
-        y = AddColorEditor(swingContent, L["ColorWrongSeal"], y,
+        y = AddColorEditor(swingColorsContent, L["ColorWrongSeal"], y,
             function() return iSTSettings.wrongSealColor end,
             function() iST:UpdateWrathDisplay() end, nil,
             RequireOption("highlightWrongSeal", "HighlightWrongSeal", true))
 
-        y = AddColorEditor(swingContent, L["ColorBorderNormal"], y,
+        y = AddColorEditor(swingColorsContent, L["ColorBorderNormal"], y,
             function() return iSTSettings.borderNormalColor end, function()
                 iST:UpdateWrathDisplay()
                 settingsFrame.UpdatePreviewLayout()
             end)
 
-        y = AddIndicator(swingContent, "showStackBarColor", L["WrathCueBarColor"], nil, y, true)
-        _, y = CreateSettingsCheckbox(swingContent, L["ColorBarBySeal"],
+        y = AddIndicator(swingColorsContent, "showStackBarColor", L["WrathCueBarColor"], nil, y, true)
+        _, y = CreateSettingsCheckbox(swingColorsContent, L["ColorBarBySeal"],
             L["ColorBarBySealDesc"], y,
             function() return iSTSettings.barColorBySeal end,
             function(value)
@@ -2347,20 +2471,11 @@ function iST:CreateOptionsPanel()
                 iST:UpdateWrathDisplay()
                 settingsFrame.UpdatePreviewLayout()
             end)
-        _, y = CreateSettingsButton(swingContent, L["OpenSharedColors"], 160, y, function()
+        _, y = CreateSettingsButton(swingColorsContent, L["OpenSharedColors"], 160, y, function()
             ShowTab("colors")
         end)
 
-        _, y = CreateSectionHeader(swingContent, L["SectionPosition"], y)
-        CreateSettingsButtonAt(swingContent, L["CenterHorizontally"], 170, 20, y, function()
-            iST:CenterBarHorizontally()
-        end)
-        CreateSettingsButtonAt(swingContent, L["ResetPosition"], 140, 198, y, function()
-            iST:ResetBarPosition()
-        end)
-        y = y - 36
-
-        swingContent:SetHeight(math.abs(y) + 10)
+        swingColorsContent:SetHeight(math.abs(y) + 10)
     end
 
     -- The current Seal and the remaining time on its Echo.
@@ -2461,11 +2576,10 @@ function iST:CreateOptionsPanel()
     -- Stack count and pips at the swing bar and the player frame.
     do
         local y = -10
-        _, y = CreateSectionHeader(stacksContent, L["SectionStackCounter"], y)
-        y = AddIndicator(stacksContent, "showStackCounter", L["WrathCueCounter"], nil, y)
+        y = AddIndicator(counterContent, "showStackCounter", L["WrathCueCounter"], nil, y)
         local counterBlocked = RequireOption("showStackCounter", "WrathCueCounter", true)
         local counterIconCheckbox
-        counterIconCheckbox, y = CreateSettingsCheckbox(stacksContent, L["ShowStackCounterIcon"],
+        counterIconCheckbox, y = CreateSettingsCheckbox(counterContent, L["ShowStackCounterIcon"],
             L["ShowStackCounterIconDesc"], y,
             function() return iSTSettings.showStackCounterIcon end,
             function(value)
@@ -2477,7 +2591,7 @@ function iST:CreateOptionsPanel()
         DependsOn(counterIconCheckbox, counterBlocked)
 
         local counterSizeSlider
-        counterSizeSlider, y = CreateCustomSlider(stacksContent, L["StackCounterTextSize"], y, 10, 50, 1,
+        counterSizeSlider, y = CreateCustomSlider(counterContent, L["StackCounterTextSize"], y, 10, 50, 1,
             function() return iSTSettings.stackCounterTextSize end,
             function(value)
                 iSTSettings.stackCounterTextSize = value
@@ -2488,14 +2602,19 @@ function iST:CreateOptionsPanel()
         DependsOn(counterSizeSlider, counterBlocked)
 
         local resetCounter
-        resetCounter, y = CreateSettingsButton(stacksContent, L["ResetCounterPosition"], 170, y,
+        resetCounter, y = CreateSettingsButton(counterContent, L["ResetCounterPosition"], 170, y,
             function() iST:ResetStackCountPosition() end)
         DependsOn(resetCounter, counterBlocked)
 
-        _, y = CreateSectionHeader(stacksContent, L["SectionBarPips"], y)
-        y = AddIndicator(stacksContent, "showStackCircles", L["WrathCueCircles"], L["WrathCueCirclesDesc"], y)
+        counterContent:SetHeight(math.abs(y) + 10)
+    end
+
+    do
+        local y = -10
+        _, y = CreateSectionHeader(pipsContent, L["SectionBarPips"], y)
+        y = AddIndicator(pipsContent, "showStackCircles", L["WrathCueCircles"], L["WrathCueCirclesDesc"], y)
         local pipSizeSlider
-        pipSizeSlider, y = CreateCustomSlider(stacksContent, L["WrathCircleSize"], y, 10, 50, 1,
+        pipSizeSlider, y = CreateCustomSlider(pipsContent, L["WrathCircleSize"], y, 10, 50, 1,
             function() return iSTSettings.wrathCircleSize end,
             function(value)
                 iSTSettings.wrathCircleSize = value
@@ -2505,9 +2624,9 @@ function iST:CreateOptionsPanel()
             function(value) return value .. "px" end)
         DependsOn(pipSizeSlider, RequireOption("showStackCircles", "WrathCueCircles", true))
 
-        _, y = CreateSectionHeader(stacksContent, L["SectionPlayerPips"], y)
-        y = AddIndicator(stacksContent, "showPlayerWrathBubbles", L["ShowPlayerWrathBubbles"], L["ShowPlayerWrathBubblesDesc"], y)
-        local framePreview = CreateFrame("Frame", nil, stacksContent, BACKDROP_TEMPLATE)
+        _, y = CreateSectionHeader(pipsContent, L["SectionPlayerPips"], y)
+        y = AddIndicator(pipsContent, "showPlayerWrathBubbles", L["ShowPlayerWrathBubbles"], L["ShowPlayerWrathBubblesDesc"], y)
+        local framePreview = CreateFrame("Frame", nil, pipsContent, BACKDROP_TEMPLATE)
         framePreview:SetSize(230, 118)
         framePreview:EnableMouse(false)
         StyleSettingsSurface(framePreview)
@@ -2585,7 +2704,7 @@ function iST:CreateOptionsPanel()
         RefreshPlayerPipPreview()
 
         local playerPipSizeSlider
-        playerPipSizeSlider, y = CreateCustomSlider(stacksContent, L["PlayerPipSize"], y, 10, 50, 1,
+        playerPipSizeSlider, y = CreateCustomSlider(pipsContent, L["PlayerPipSize"], y, 10, 50, 1,
             function() return iSTSettings.playerPipSize end,
             function(value)
                 iSTSettings.playerPipSize = value
@@ -2598,7 +2717,7 @@ function iST:CreateOptionsPanel()
         DependsOn(playerPipSizeSlider, playerPipsBlocked)
 
         local playerFrameCheckbox
-        playerFrameCheckbox, y = CreateSettingsCheckbox(stacksContent,
+        playerFrameCheckbox, y = CreateSettingsCheckbox(pipsContent,
             L["ShowPlayerPipFrame"], L["ShowPlayerPipFrameDesc"], y,
             function() return iSTSettings.showPlayerPipFrame end,
             function(value)
@@ -2608,10 +2727,10 @@ function iST:CreateOptionsPanel()
                 RefreshPlayerPipPreview()
             end, 20)
         DependsOn(playerFrameCheckbox, playerPipsBlocked)
-        framePreview:SetPoint("TOPRIGHT", stacksContent, "TOPRIGHT", -20, y)
+        framePreview:SetPoint("TOPRIGHT", pipsContent, "TOPRIGHT", -20, y)
         local previewBottom = y - framePreview:GetHeight()
         local playerFrameStyle
-        playerFrameStyle, y = CreateSettingsDropdown(stacksContent, L["PlayerPipFrameStyle"], y, 250,
+        playerFrameStyle, y = CreateSettingsDropdown(pipsContent, L["PlayerPipFrameStyle"], y, 250,
             function() return {
                 { value = "GOLD", text = L["PlayerPipFrameGold"] },
                 { value = "PORTRAIT", text = L["PlayerPipFramePortrait"] },
@@ -2628,9 +2747,9 @@ function iST:CreateOptionsPanel()
             return playerPipsBlocked(inCombat) or pipFrameBlocked()
         end)
 
-        _, y = CreateSectionHeader(stacksContent, L["SectionSharedPipStyle"], math.min(y, previewBottom - 8))
+        _, y = CreateSectionHeader(pipsContent, L["SectionSharedPipStyle"], math.min(y, previewBottom - 8))
         local stackStyleDropdown
-        stackStyleDropdown, y = CreateSettingsDropdown(stacksContent, L["StackBubbleStyle"], y, 250,
+        stackStyleDropdown, y = CreateSettingsDropdown(pipsContent, L["StackBubbleStyle"], y, 250,
             function() return {
                 { value = "SEAL_ICONS", text = L["StackBubbleSealIcons"] },
                 { value = "CIRCLES", text = L["StackBubbleCircles"] },
@@ -2648,12 +2767,17 @@ function iST:CreateOptionsPanel()
             return CombatReason(inCombat) or (not (iSTSettings.showStackCircles or iSTSettings.showPlayerWrathBubbles)
                 and L["SettingsEnableEither"]:format(L["WrathCueCircles"], L["ShowPlayerWrathBubbles"]) or nil)
         end)
-        _, y = CreateSectionHeader(stacksContent, L["SectionEchoSideLines"], y)
-        y = AddIndicator(stacksContent, "showEchoSideLines", L["ShowEchoSideLines"], L["ShowEchoSideLinesDesc"], y)
+
+        pipsContent:SetHeight(math.abs(y) + 10)
+    end
+
+    do
+        local y = -10
+        y = AddIndicator(sideLinesContent, "showEchoSideLines", L["ShowEchoSideLines"], L["ShowEchoSideLinesDesc"], y)
         local sideLinesBlocked = RequireOption("showEchoSideLines", "ShowEchoSideLines", true)
-        local sideLinePreview = CreateFrame("Frame", nil, stacksContent, BACKDROP_TEMPLATE)
+        local sideLinePreview = CreateFrame("Frame", nil, sideLinesContent, BACKDROP_TEMPLATE)
         sideLinePreview:SetSize(124, 132)
-        sideLinePreview:SetPoint("TOPRIGHT", stacksContent, "TOPRIGHT", -20, y)
+        sideLinePreview:SetPoint("TOPRIGHT", sideLinesContent, "TOPRIGHT", -20, y)
         StyleSettingsSurface(sideLinePreview)
         sideLinePreview:EnableMouse(false)
         local sampleTitle = sideLinePreview:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -2665,7 +2789,7 @@ function iST:CreateOptionsPanel()
         local sideLinePreviewBottom = y - sideLinePreview:GetHeight()
 
         local sideLineStyle
-        sideLineStyle, y = CreateSettingsDropdown(stacksContent, L["EchoSideLineStyle"], y, 250,
+        sideLineStyle, y = CreateSettingsDropdown(sideLinesContent, L["EchoSideLineStyle"], y, 250,
             function()
                 return {
                     { value = "CRESCENT", text = L["EchoSideLineCrescent"] },
@@ -2685,7 +2809,7 @@ function iST:CreateOptionsPanel()
 
         y = math.min(y, sideLinePreviewBottom - 8)
         local sideLineHeight
-        sideLineHeight, y = CreateCustomSlider(stacksContent, L["EchoSideLineHeight"], y, 60, 240, 1,
+        sideLineHeight, y = CreateCustomSlider(sideLinesContent, L["EchoSideLineHeight"], y, 60, 240, 1,
             function() return iSTSettings.echoSideLineHeight end,
             function(value)
                 iSTSettings.echoSideLineHeight = value
@@ -2693,22 +2817,22 @@ function iST:CreateOptionsPanel()
             end,
             function(value) return value .. "px" end)
         DependsOn(sideLineHeight, sideLinesBlocked)
-        y = AddColorEditor(stacksContent, L["EchoSideLineColor"], y,
+        y = AddColorEditor(sideLinesContent, L["EchoSideLineColor"], y,
             function() return iSTSettings.echoSideLineColor end,
             function()
                 iST:UpdateWrathDisplay()
                 refreshSideLinePreview()
             end, nil, sideLinesBlocked)
-        stacksContent:SetHeight(math.abs(y) + 10)
+
+        sideLinesContent:SetHeight(math.abs(y) + 10)
     end
 
     -- Swords around the swing bar and beside the player.
     do
         local y = -10
-        _, y = CreateSectionHeader(swordsContent, L["SectionBarSword"], y)
-        y = AddIndicator(swordsContent, "showStackSwordImages", L["WrathCueSwordImages"], L["WrathCueSwordImagesDesc"], y, true)
+        y = AddIndicator(barSwordContent, "showStackSwordImages", L["WrathCueSwordImages"], L["WrathCueSwordImagesDesc"], y, true)
         local swordFrameDropdown
-        swordFrameDropdown, y = CreateSettingsDropdown(swordsContent, L["SwordFrameStyle"], y, 250,
+        swordFrameDropdown, y = CreateSettingsDropdown(barSwordContent, L["SwordFrameStyle"], y, 250,
             function() return iST:GetSwordStyleChoices(false) end,
             function() return iSTSettings.swordFrameStyle end,
             function(value)
@@ -2723,12 +2847,16 @@ function iST:CreateOptionsPanel()
             return swingBarBlocked(inCombat) or swordFrameBlocked()
         end)
 
-        _, y = CreateSectionHeader(swordsContent, L["SectionVerticalSword"], y)
-        y = AddIndicator(swordsContent, "showVerticalSword", L["ShowVerticalSword"], L["ShowVerticalSwordDesc"], y)
+        barSwordContent:SetHeight(math.abs(y) + 10)
+    end
+
+    do
+        local y = -10
+        y = AddIndicator(echoSwordContent, "showVerticalSword", L["ShowVerticalSword"], L["ShowVerticalSwordDesc"], y)
         local verticalSwordDropdown, verticalSwordSize
         local verticalSwordBlocked = RequireOption("showVerticalSword", "ShowVerticalSword", true)
         local swordVisibility
-        swordVisibility, y = CreateSettingsDropdown(swordsContent, L["VerticalSwordVisibility"], y, 310,
+        swordVisibility, y = CreateSettingsDropdown(echoSwordContent, L["VerticalSwordVisibility"], y, 310,
             DisplayVisibilityOptions,
             function() return iSTSettings.verticalSwordVisibility end,
             function(value)
@@ -2739,7 +2867,7 @@ function iST:CreateOptionsPanel()
         DependsOn(swordVisibility, verticalSwordBlocked)
         local RefreshSwordPreview
         local swordOrientation
-        swordOrientation, y = CreateSettingsDropdown(swordsContent, L["EchoSwordOrientation"], y, 310,
+        swordOrientation, y = CreateSettingsDropdown(echoSwordContent, L["EchoSwordOrientation"], y, 310,
             function()
                 return {
                     { value = "VERTICAL", text = L["EchoSwordVertical"] },
@@ -2756,7 +2884,7 @@ function iST:CreateOptionsPanel()
         DependsOn(swordOrientation, verticalSwordBlocked)
         do
             local modeDropdown
-            modeDropdown, y = CreateSettingsDropdown(swordsContent, L["VerticalSwordMode"], y, 310,
+            modeDropdown, y = CreateSettingsDropdown(echoSwordContent, L["VerticalSwordMode"], y, 310,
                 function()
                     return {
                         { value = "SHARED", text = L["VerticalSwordShared"] },
@@ -2773,10 +2901,10 @@ function iST:CreateOptionsPanel()
             DependsOn(modeDropdown, verticalSwordBlocked)
         end
 
-        local preview = CreateFrame("Frame", nil, swordsContent, BACKDROP_TEMPLATE)
+        local preview = CreateFrame("Frame", nil, echoSwordContent, BACKDROP_TEMPLATE)
         local previewWidth = 192
         preview:SetSize(previewWidth, 154)
-        preview:SetPoint("TOPRIGHT", swordsContent, "TOPRIGHT", -20, y)
+        preview:SetPoint("TOPRIGHT", echoSwordContent, "TOPRIGHT", -20, y)
         StyleSettingsSurface(preview)
         local previewTitle = preview:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         previewTitle:SetPoint("TOP", preview, "TOP", 0, -9)
@@ -2839,7 +2967,7 @@ function iST:CreateOptionsPanel()
         RefreshSwordPreview()
 
         local rightInset = previewWidth + 32
-        verticalSwordDropdown, y = CreateSettingsDropdown(swordsContent, L["VerticalSwordStyle"], y, 250,
+        verticalSwordDropdown, y = CreateSettingsDropdown(echoSwordContent, L["VerticalSwordStyle"], y, 250,
             function() return iST:GetSwordStyleChoices(true) end,
             function() return iSTSettings.verticalSwordStyle end,
             function(value)
@@ -2855,7 +2983,7 @@ function iST:CreateOptionsPanel()
         end
         do
             local secondStyleDropdown
-            secondStyleDropdown, y = CreateSettingsDropdown(swordsContent, L["VerticalSwordSecondStyle"], y, 250,
+            secondStyleDropdown, y = CreateSettingsDropdown(echoSwordContent, L["VerticalSwordSecondStyle"], y, 250,
                 function() return iST:GetSwordStyleChoices(true) end,
                 function() return iSTSettings.verticalSwordSecondStyle end,
                 function(value)
@@ -2869,7 +2997,7 @@ function iST:CreateOptionsPanel()
         local inactiveSwordBlocked = RequireOption("separateSwordPositions", "SeparateSwordPositions", true)
         local function AddSwordCheckbox(key, label, description, blocked)
             local checkbox
-            checkbox, y = CreateSettingsCheckbox(swordsContent, L[label], L[description], y,
+            checkbox, y = CreateSettingsCheckbox(echoSwordContent, L[label], L[description], y,
                 function() return iSTSettings[key] end,
                 function(value)
                     if blocked(CombatLocked()) then return end
@@ -2886,7 +3014,7 @@ function iST:CreateOptionsPanel()
         end)
         AddSwordCheckbox("verticalSwordFlip", "VerticalSwordFlip", "VerticalSwordFlipDesc", verticalSwordBlocked)
         AddSwordCheckbox("verticalSwordSecondFlip", "VerticalSwordSecondFlip", "VerticalSwordFlipDesc", SecondStyleBlocked)
-        verticalSwordSize, y = CreateCustomSlider(swordsContent, L["VerticalSwordHeight"], y, 80, 280, 1,
+        verticalSwordSize, y = CreateCustomSlider(echoSwordContent, L["VerticalSwordHeight"], y, 80, 280, 1,
             function() return iSTSettings.verticalSwordHeight end,
             function(value)
                 if CombatLocked() then return end
@@ -2896,7 +3024,7 @@ function iST:CreateOptionsPanel()
             function(value) return value .. "px" end)
         DependsOn(verticalSwordSize, verticalSwordBlocked)
         local verticalSwordOpacitySlider
-        verticalSwordOpacitySlider, y = CreateCustomSlider(swordsContent, L["VerticalSwordOpacity"], y, 0, 100, 1,
+        verticalSwordOpacitySlider, y = CreateCustomSlider(echoSwordContent, L["VerticalSwordOpacity"], y, 0, 100, 1,
             function() return iSTSettings.verticalSwordOpacity end,
             function(value)
                 if CombatLocked() then return end
@@ -2915,7 +3043,7 @@ function iST:CreateOptionsPanel()
             end
         end
         local phaseMarker
-        phaseMarker, y = CreateSettingsCheckbox(swordsContent, L["VerticalSwordPhaseMarker"],
+        phaseMarker, y = CreateSettingsCheckbox(echoSwordContent, L["VerticalSwordPhaseMarker"],
             L["VerticalSwordPhaseMarkerDesc"], y,
             function() return iSTSettings.showVerticalSwordPhaseMarker end,
             function(value)
@@ -2926,7 +3054,7 @@ function iST:CreateOptionsPanel()
             end)
         DependsOn(phaseMarker, PhaseMarkerBlocked)
         local hiltGlow
-        hiltGlow, y = CreateSettingsCheckbox(swordsContent, L["VerticalSwordSealGlow"], L["VerticalSwordSealGlowDesc"], y,
+        hiltGlow, y = CreateSettingsCheckbox(echoSwordContent, L["VerticalSwordSealGlow"], L["VerticalSwordSealGlowDesc"], y,
             function() return iSTSettings.showVerticalSwordSealGlow end,
             function(value)
                 if verticalSwordBlocked(CombatLocked()) then return end
@@ -2945,7 +3073,7 @@ function iST:CreateOptionsPanel()
             end
         end
         local fadeGlow
-        fadeGlow, y = CreateSettingsCheckbox(swordsContent, L["VerticalSwordFadeGlow"],
+        fadeGlow, y = CreateSettingsCheckbox(echoSwordContent, L["VerticalSwordFadeGlow"],
             L["VerticalSwordFadeGlowDesc"], y,
             function() return iSTSettings.fadeVerticalSwordGlow end,
             function(value)
@@ -2966,7 +3094,7 @@ function iST:CreateOptionsPanel()
         }) do
             local key, status = option.key, option.status
             local slider
-            slider, y = CreateCustomSlider(swordsContent, L[option.label], y, glowRange[1], glowRange[2], 5,
+            slider, y = CreateCustomSlider(echoSwordContent, L[option.label], y, glowRange[1], glowRange[2], 5,
                 function() return iSTSettings[key] end,
                 function(value)
                     if HiltGlowBlocked(CombatLocked()) then return end
@@ -2978,7 +3106,8 @@ function iST:CreateOptionsPanel()
                 function(value) return value .. "%" end)
             DependsOn(slider, HiltGlowBlocked)
         end
-        swordsContent:SetHeight(math.abs(y) + 10)
+
+        echoSwordContent:SetHeight(math.abs(y) + 10)
     end
 
     -- The target nameplate's Echo pips.
@@ -3267,29 +3396,143 @@ function iST:CreateOptionsPanel()
             local generic = genericReminderLabels[kind]
             local remindersContent, y = reminderContents[kind], generic and genericY or -10
             local reminderKind = kind
-            local settings = iSTSettings.reminders[kind]
-            local timed = kind ~= "AURA" and kind ~= "WELL_RESTED"
-            local enableLabel = L[generic and generic[1] or "ReminderEnable"]
+            local function CurrentSettings() return iSTSettings.reminders[reminderKind] end
+            local ability = iST.AbilityReminders[kind]
+            local timed = kind ~= "AURA" and kind ~= "WELL_RESTED" and not ability
+            local enableLabel = ability and L["AbilityDisplayEnable"]:format(iST:GetReminderTitle(kind))
+                or L[generic and generic[1] or "ReminderEnable"]
             local reminderOff = L["SettingsEnableOption"]:format(enableLabel)
             local function ReminderBlocked()
-                if not settings.enabled then return reminderOff end
+                if not CurrentSettings().enabled then return reminderOff end
             end
             local function set(key, value)
-                settings[key] = value
+                CurrentSettings()[key] = value
                 iST:ApplyReminderSettings()
             end
-            _, y = CreateSectionHeader(remindersContent, iST:GetReminderTitle(kind), y)
-            y = y - 6
-            if not generic then
-                _, y = CreateSettingsCheckbox(remindersContent, enableLabel, nil, y,
-                    function() return settings.enabled end, function(value) set("enabled", value) end)
+            local function AddScaleAndPosition()
+                y = y - 6
+                local scaleLabel = L[ability and "AbilityDisplayScale" or "ReminderScale"]
+                local scaleSlider
+                scaleSlider, y = CreateCustomSlider(remindersContent, scaleLabel, y, 0.5, 3, 0.05,
+                    function() return CurrentSettings().scale end, function(value) set("scale", value) end,
+                    function(value) return string.format("%.2fx", value) end)
+                DependsOn(scaleSlider, ReminderBlocked)
+                local previewLabel = L[ability and "AbilityDisplayPreview" or "ReminderPreviewMove"]
+                DependsOn(CreateSettingsButtonAt(remindersContent, previewLabel, 180, 20, y,
+                    function() iST:PreviewReminder(reminderKind) end), function()
+                        return ReminderBlocked()
+                            or (kind == "HOLY_SHIELD" and not iST:IsReminderEnabled(reminderKind)
+                                and L["AbilityDisplayRequiresHolyShield"] or nil)
+                    end)
+                DependsOn(CreateSettingsButtonAt(remindersContent, L["ResetPosition"], 160, 210, y,
+                    function() iST:ResetReminderPosition(reminderKind) end), ReminderBlocked)
             end
-            if settings.spell then
+            if not ability then
+                _, y = CreateSectionHeader(remindersContent, iST:GetReminderTitle(kind), y)
+                y = y - 6
+            end
+            if not generic then
+                local description = ability and iST:GetAbilityReminderDescription(kind)
+                _, y = CreateSettingsCheckbox(remindersContent, enableLabel, description, y,
+                    function() return CurrentSettings().enabled end,
+                    function(value)
+                        if ability then
+                            CurrentSettings().enabled = value
+                            iST:UpdateReminders()
+                            iST:UpdateMoveOutlines()
+                        else
+                            set("enabled", value)
+                        end
+                    end)
+            end
+            if ability then
+                local style
+                style, y = CreateSettingsDropdown(remindersContent, L["AbilityDisplayStyle"], y, 250,
+                    function() return {
+                        { value = "BOTH", text = L["AbilityDisplayIconAndText"] },
+                        { value = "ICON", text = L["AbilityDisplayIconOnly"] },
+                        { value = "TEXT", text = L["AbilityDisplayTextOnly"] },
+                    } end,
+                    function()
+                        local settings = CurrentSettings()
+                        if settings.showIcon and settings.showText then return "BOTH" end
+                        return settings.showIcon and "ICON" or "TEXT"
+                    end,
+                    function(value)
+                        if CombatLocked() then return end
+                        local settings = CurrentSettings()
+                        settings.showIcon, settings.showText = value ~= "TEXT", value ~= "ICON"
+                        iST:ApplyReminderSettings()
+                    end,
+                    nil, nil, L["AbilityDisplayStyleDesc"])
+                DependsOn(style, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
+                if ability.maxCharges then
+                    local arcs
+                    local function ArcSideBlocked(inCombat)
+                        return CombatReason(inCombat) or ReminderBlocked()
+                    end
+                    local function ArcsBlocked(inCombat)
+                        return ArcSideBlocked(inCombat)
+                            or (not CurrentSettings().showChargeLines and L["AbilityDisplayChargeArcsDisabled"] or nil)
+                    end
+                    arcs, y = CreateSettingsDropdown(remindersContent, L["AbilityDisplayChargeArcs"], y, 250,
+                        function() return {
+                            { value = "OFF", text = L["AbilityDisplayChargeArcsOff"] },
+                            { value = "LEFT", text = L["AbilityDisplayChargeArcsLeft"] },
+                            { value = "RIGHT", text = L["AbilityDisplayChargeArcsRight"] },
+                            { value = "BOTH", text = L["AbilityDisplayChargeArcsBoth"] },
+                        } end,
+                        function()
+                            local current = CurrentSettings()
+                            return current.showChargeLines and current.chargeArcSide or "OFF"
+                        end,
+                        function(value)
+                            if ArcSideBlocked(CombatLocked()) then return end
+                            local current = CurrentSettings()
+                            current.showChargeLines = value ~= "OFF"
+                            if current.showChargeLines then current.chargeArcSide = value end
+                            iST:ApplyReminderSettings()
+                            iST:UpdateMoveOutlines()
+                        end,
+                        nil, nil, L["AbilityDisplayChargeArcsDesc"])
+                    DependsOn(arcs, ArcSideBlocked)
+                    local sizeSlider
+                    sizeSlider, y = CreateCustomSlider(remindersContent, L["AbilityDisplayChargeArcSize"], y, 0.5, 1.5, 0.05,
+                        function() return CurrentSettings().chargeArcScale end,
+                        function(value)
+                            if ArcsBlocked(CombatLocked()) then return end
+                            CurrentSettings().chargeArcScale = value
+                            iST:UpdateReminders()
+                        end,
+                        function(value) return ("%d%%"):format(math.floor(value * 100 + 0.5)) end)
+                    DependsOn(sizeSlider, ArcsBlocked)
+                    y = AddColorEditor(remindersContent, L["AbilityDisplayChargeArcColor"], y,
+                        function() return CurrentSettings().chargeArcColor end,
+                        function() iST:UpdateReminders() end, nil, ArcsBlocked)
+                    DependsOn(CreateSettingsButtonAt(remindersContent, L["AbilityDisplayMoveChargeArcs"], 180, 20, y,
+                        function()
+                            if ArcsBlocked(CombatLocked()) or not iST:IsReminderEnabled(reminderKind) then return end
+                            iST:SetBarLocked(false)
+                            if iST:IsLayoutUnlocked() then settingsFrame:Hide() end
+                        end), function(inCombat)
+                            return ArcsBlocked(inCombat)
+                                or (not iST:IsReminderEnabled(reminderKind) and L["AbilityDisplayRequiresHolyShield"] or nil)
+                        end)
+                    DependsOn(CreateSettingsButtonAt(remindersContent, L["AbilityDisplayResetChargeArcs"], 180, 210, y,
+                        function()
+                            if not ArcsBlocked(CombatLocked()) then iST:ResetHolyShieldChargeArcPositions() end
+                        end), ArcsBlocked)
+                    y = y - 42
+                end
+                AddScaleAndPosition()
+                y = y - 42
+            end
+            if CurrentSettings().spell then
                 local spellDropdown
                 local label = kind == "BLESSING" and L["ReminderChooseBlessing"] or L["ReminderChooseAura"]
                 spellDropdown, y = CreateSettingsDropdown(remindersContent, label, y, 300,
                     function() return iST:GetReminderSpellOptions(reminderKind) end,
-                    function() return settings.spell end, function(value) set("spell", value) end)
+                    function() return CurrentSettings().spell end, function(value) set("spell", value) end)
                 DependsOn(spellDropdown, ReminderBlocked)
             end
             if timed then
@@ -3297,7 +3540,7 @@ function iST:CreateOptionsPanel()
                 local thresholdSlider
                 thresholdSlider, y = CreateCustomSlider(remindersContent, L["ReminderThreshold"], y,
                     0, kind == "SEAL" and 30 or 600, kind == "SEAL" and 1 or 5,
-                    function() return settings.warningSeconds end, function(value) set("warningSeconds", value) end,
+                    function() return CurrentSettings().warningSeconds end, function(value) set("warningSeconds", value) end,
                     function(value) return value == 0 and L["ReminderMissingOnly"] or string.format(L["ReminderSeconds"], value) end)
                 DependsOn(thresholdSlider, ReminderBlocked)
             end
@@ -3306,62 +3549,60 @@ function iST:CreateOptionsPanel()
                 if kind == "FURY" then
                     local protCheckbox
                     protCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderProtOnly"], L["ReminderProtOnlyDesc"], y,
-                        function() return settings.protOnly end, function(value) set("protOnly", value) end)
+                        function() return CurrentSettings().protOnly end, function(value) set("protOnly", value) end)
                     DependsOn(protCheckbox, ReminderBlocked)
                     local dungeonCheckbox
                     dungeonCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderDungeonsOnly"], L["ReminderDungeonsOnlyDesc"], y,
-                        function() return settings.dungeonsOnly end, function(value) set("dungeonsOnly", value) end)
+                        function() return CurrentSettings().dungeonsOnly end, function(value) set("dungeonsOnly", value) end)
                     DependsOn(dungeonCheckbox, ReminderBlocked)
                     local partyCheckbox
                     partyCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderPartyOnly"], L["ReminderPartyOnlyDesc"], y,
-                        function() return settings.partyOnly end, function(value) set("partyOnly", value) end)
+                        function() return CurrentSettings().partyOnly end, function(value) set("partyOnly", value) end)
                     DependsOn(partyCheckbox, ReminderBlocked)
                 else
                     local combatCheckbox
-                    combatCheckbox, y = CreateSettingsCheckbox(remindersContent, L["OnlyInCombat"], nil, y,
-                        function() return settings.onlyInCombat end, function(value) set("onlyInCombat", value) end)
+                    local description = ability and L["AbilityDisplayOnlyInCombatDesc"]
+                    combatCheckbox, y = CreateSettingsCheckbox(remindersContent, L["OnlyInCombat"], description, y,
+                        function() return CurrentSettings().onlyInCombat end, function(value) set("onlyInCombat", value) end)
                     DependsOn(combatCheckbox, ReminderBlocked)
+                end
+                if kind == "HAMMER" then
+                    local retCheckbox
+                    retCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderRetOnly"], L["ReminderRetOnlyDesc"], y,
+                        function() return CurrentSettings().retOnly end, function(value) set("retOnly", value) end)
+                    DependsOn(retCheckbox, ReminderBlocked)
                 end
                 if kind == "SEAL" then
                     local idleCheckbox
                     idleCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderHideAfterIdle"], L["ReminderHideAfterIdleDesc"], y,
-                        function() return settings.hideAfterIdle end, function(value) set("hideAfterIdle", value) end)
+                        function() return CurrentSettings().hideAfterIdle end, function(value) set("hideAfterIdle", value) end)
                     DependsOn(idleCheckbox, ReminderBlocked)
                 end
-                for _, option in ipairs(visibilityOptions) do
-                    local key, label = option[1], option[2]
-                    local checkbox
-                    checkbox, y = CreateSettingsCheckbox(remindersContent, L[label], L[label .. "Desc"], y,
-                        function() return settings[key] end, function(value) set(key, value) end)
-                    DependsOn(checkbox, ReminderBlocked)
+                if not ability then
+                    for _, option in ipairs(visibilityOptions) do
+                        local key, label = option[1], option[2]
+                        local checkbox
+                        checkbox, y = CreateSettingsCheckbox(remindersContent, L[label], L[label .. "Desc"], y,
+                            function() return CurrentSettings()[key] end, function(value) set(key, value) end)
+                        DependsOn(checkbox, ReminderBlocked)
+                    end
+                    _, y = CreateSectionHeader(remindersContent, L["SectionReminderAppearance"], y)
+                    local iconCheckbox
+                    iconCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderShowIcon"], nil, y,
+                        function() return CurrentSettings().showIcon end, function(value) set("showIcon", value) end)
+                    DependsOn(iconCheckbox, ReminderBlocked)
                 end
-                _, y = CreateSectionHeader(remindersContent, L["SectionReminderAppearance"], y)
-                local iconCheckbox
-                iconCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderShowIcon"], nil, y,
-                    function() return settings.showIcon end, function(value) set("showIcon", value) end)
-                DependsOn(iconCheckbox, ReminderBlocked)
                 if timed then
                     local timeCheckbox
                     timeCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderShowTime"], nil, y,
-                        function() return settings.showTime end, function(value) set("showTime", value) end)
+                        function() return CurrentSettings().showTime end, function(value) set("showTime", value) end)
                     DependsOn(timeCheckbox, function()
-                        return ReminderBlocked() or (settings.warningSeconds <= 0 and warningOff or nil)
+                        return ReminderBlocked() or (CurrentSettings().warningSeconds <= 0 and warningOff or nil)
                     end)
                 end
             end
-            y = y - 6
-            local reminderScaleSlider
-            reminderScaleSlider, y = CreateCustomSlider(remindersContent, L["ReminderScale"], y, 0.5, 3, 0.05,
-                function() return settings.scale end, function(value) set("scale", value) end,
-                function(value) return string.format("%.2fx", value) end)
-            DependsOn(reminderScaleSlider, ReminderBlocked)
-            DependsOn(CreateSettingsButtonAt(remindersContent, L["ReminderPreviewMove"], 180, 20, y,
-                function() iST:PreviewReminder(reminderKind) end),
-                ReminderBlocked)
-            DependsOn(CreateSettingsButtonAt(remindersContent, L["ResetPosition"], 160, 210, y,
-                function() iST:ResetReminderPosition(reminderKind) end),
-                ReminderBlocked)
-            remindersContent:SetHeight(math.abs(y) + 60)
+            if not ability then AddScaleAndPosition() end
+            remindersContent:SetHeight(math.abs(y) + (ability and 10 or 60))
             if generic then genericY = y - 56 end
         end
     end
@@ -3369,7 +3610,7 @@ function iST:CreateOptionsPanel()
     -- Keep every sound trigger and selection together.
     do
         local genericY = -10
-        for soundIndex, kind in ipairs(iST.ReminderKinds) do
+        for soundIndex, kind in ipairs(iST.BuffReminderKinds) do
             local generic = iST.GenericReminderKinds[kind]
             local soundsContent, y = soundContents[kind], generic and genericY or -10
             local settings = iSTSettings.reminders[kind]
@@ -3562,7 +3803,6 @@ function iST:CreateOptionsPanel()
     -- Account-wide snapshots and shareable setup codes.
     do
         local y = -15
-        _, y = CreateSectionHeader(profilesContent, L["SectionSavedProfiles"], y)
         _, y = CreateInfoText(profilesContent, L["ProfilesDesc"], y, "GameFontDisableSmall")
         y = y - 12
 
@@ -3681,23 +3921,34 @@ function iST:CreateOptionsPanel()
         y = y - 38
         status:SetPoint("TOPLEFT", profilesContent, "TOPLEFT", 20, y)
         y = y - 28
+        profilesContent:SetHeight(math.abs(y) + 10)
+        pages.profiles.container:HookScript("OnShow", function()
+            selectedProfile = iST:GetActiveProfileName()
+            RefreshActiveProfile()
+            profileDropdown:Refresh()
+        end)
+    end
 
-        _, y = CreateSectionHeader(profilesContent, L["SectionShareSetup"], y)
-        _, y = CreateInfoText(profilesContent, L["ProfilesShareDesc"], y, "GameFontDisableSmall")
+    do
+        local y = -15
+        _, y = CreateInfoText(shareContent, L["ProfilesShareDesc"], y, "GameFontDisableSmall")
         y = y - 12
-        DependsOn(CreateSettingsButtonAt(profilesContent, L["ProfileExport"], 145, 20, y, function()
+        DependsOn(CreateSettingsButtonAt(shareContent, L["ProfileExport"], 145, 20, y, function()
             iST:OpenProfileTransfer("EXPORT")
         end), CombatReason)
-        DependsOn(CreateSettingsButtonAt(profilesContent, L["ProfileImport"], 145, 180, y, function()
+        DependsOn(CreateSettingsButtonAt(shareContent, L["ProfileImport"], 145, 180, y, function()
             iST:OpenProfileTransfer("IMPORT")
         end), CombatReason)
         y = y - 42
+        shareContent:SetHeight(math.abs(y) + 10)
+    end
 
-        _, y = CreateSectionHeader(profilesContent, L["SectionStarterProfiles"], y)
-        _, y = CreateInfoText(profilesContent, L["StarterProfilesDesc"], y, "GameFontDisableSmall")
+    do
+        local y = -15
+        _, y = CreateInfoText(presetsContent, L["StarterProfilesDesc"], y, "GameFontDisableSmall")
         local selectedPreset = iST.StarterProfiles[1].key
         local presetDropdown
-        presetDropdown, y = CreateSettingsDropdown(profilesContent, L["ProfileStarterChoose"], y, 260,
+        presetDropdown, y = CreateSettingsDropdown(presetsContent, L["ProfileStarterChoose"], y, 260,
             function()
                 local options = {}
                 for _, preset in ipairs(iST.StarterProfiles) do
@@ -3709,18 +3960,13 @@ function iST:CreateOptionsPanel()
             function(value) selectedPreset = value end)
         DependsOn(presetDropdown, CombatReason)
         local presetStatus
-        DependsOn(CreateSettingsButtonAt(profilesContent, L["ProfileStarterApply"], 160, 20, y, function()
+        DependsOn(CreateSettingsButtonAt(presetsContent, L["ProfileStarterApply"], 160, 20, y, function()
             local ok, err = iST:ApplyStarterProfile(selectedPreset)
             if ok then ReloadUI() else presetStatus:SetText(err) end
         end), CombatReason)
-        presetStatus, y = CreateInfoText(profilesContent, " ", y - 33, "GameFontHighlightSmall")
+        presetStatus, y = CreateInfoText(presetsContent, " ", y - 33, "GameFontHighlightSmall")
         presetStatus:SetTextColor(1, 0.38, 0.30)
-        profilesContent:SetHeight(math.abs(y) + 10)
-        pages.profiles.container:HookScript("OnShow", function()
-            selectedProfile = iST:GetActiveProfileName()
-            RefreshActiveProfile()
-            profileDropdown:Refresh()
-        end)
+        presetsContent:SetHeight(math.abs(y) + 10)
     end
 
     -- Addon information and testing settings.

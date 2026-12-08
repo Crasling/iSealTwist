@@ -2,6 +2,14 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.10.5 - Ability Displays & Settings
+--------------------------------------------------------------------------------
+[ADDED] Optional displays for Hammer of Wrath, Judgement, Swift Judgement, Holy Shock, Divine Favor, and Holy Shield. Track Judgement's cooldown and Holy Shield's charges and duration, with optional movable charge arcs.
+[IMPROVED] Settings have clearer descriptions, a collapsible preview, and a scrollable sidebar.
+[IMPROVED] The SealTwist macro update shows the selected reset mode.
+[FIXED] Seal names on the swing bar and in its preview use your client's language.
+[FIXED] Seal and buff reminders stay quiet during instance loading and avoid replaying the same warning afterward.
+
 v0.10.4 - Echo Displays & Reminders
 --------------------------------------------------------------------------------
 [ADDED] Show Echo stacks with movable lines in four styles. They turn red for Switch and green for Attack.

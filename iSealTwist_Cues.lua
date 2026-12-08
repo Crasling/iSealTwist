@@ -1822,6 +1822,120 @@ local function MakeEchoDisplayDraggable(frame, handle, refresh)
     end)
 end
 
+local SHIELD_ARC_SIDES = {
+    { key = "left", mode = "LEFT", point = "holyShieldChargeArcLeftPoint", direction = -1 },
+    { key = "right", mode = "RIGHT", point = "holyShieldChargeArcRightPoint", direction = 1 },
+}
+local SHIELD_ARC_DIAMETER, SHIELD_ARC_HEIGHT, SHIELD_ARC_CROP = 240, 160, 0.18
+local SHIELD_ARC_WIDTH = SHIELD_ARC_DIAMETER * SHIELD_ARC_CROP
+
+function iST:CreateHolyShieldChargeArcs(parent, charges, movable)
+    local arcs = CreateFrame("Frame", nil, parent)
+    arcs:SetPoint("CENTER", UIParent, "CENTER")
+    arcs:EnableMouse(false)
+
+    -- Both sides follow the same native charge count.
+    local fillBar = CreateFrame("StatusBar", nil, arcs)
+    fillBar:SetPoint("CENTER", UIParent, "CENTER")
+    fillBar:EnableMouse(false)
+    fillBar:SetOrientation("VERTICAL")
+    fillBar:SetStatusBarTexture(ECHO_SIDE_BAR_TEXTURE)
+    fillBar:SetMinMaxValues(0, charges)
+    arcs.fillBar = fillBar
+    arcs.fill = fillBar:GetStatusBarTexture()
+    arcs.fill:SetAlpha(0)
+
+    local cropTop = (SHIELD_ARC_DIAMETER - SHIELD_ARC_HEIGHT) / 2
+    for _, side in ipairs(SHIELD_ARC_SIDES) do
+        local anchor = CreateFrame("Frame", nil, arcs)
+        anchor:EnableMouse(false)
+        arcs[side.key] = anchor
+        if movable then
+            anchor:SetClampedToScreen(true)
+            MakeEchoDisplayDraggable(anchor, anchor, iST.UpdateReminders)
+            anchor:SetScript("OnHide", function(self)
+                FinishEchoDrag(self, false)
+                self:EnableMouse(false)
+            end)
+        end
+
+        local clip = CreateFrame("Frame", nil, anchor, "DisableUntrustedLayoutScriptsTemplate")
+        clip:EnableMouse(false)
+        clip:SetClipsChildren(true)
+        anchor.clip, anchor.segments = clip, {}
+        local startU = side.direction == -1 and 0 or SHIELD_ARC_CROP
+        local endU = side.direction == -1 and SHIELD_ARC_CROP or 0
+        for segment = 1, charges do
+            local top = (segment - 1) * SHIELD_ARC_HEIGHT / charges + 2
+            local bottom = segment * SHIELD_ARC_HEIGHT / charges - 2
+            local track = anchor:CreateTexture(nil, "ARTWORK")
+            local active = clip:CreateTexture(nil, "OVERLAY")
+            for _, texture in ipairs({ track, active }) do
+                texture:SetTexture(ECHO_RING_BLUE)
+                texture:SetTexCoord(startU, endU, (cropTop + top) / SHIELD_ARC_DIAMETER,
+                    (cropTop + bottom) / SHIELD_ARC_DIAMETER)
+            end
+            anchor.segments[segment] = { top = top, bottom = bottom, track = track, active = active }
+        end
+    end
+    return arcs, fillBar
+end
+
+function iST:LayoutHolyShieldChargeArcs(arcs, settings, editing)
+    editing = editing == true
+    local size, color = settings.chargeArcScale, settings.chargeArcColor
+    local resized = arcs.size ~= size
+    local previous = arcs.color
+    local recolored = not previous or previous.r ~= color.r or previous.g ~= color.g
+        or previous.b ~= color.b or previous.a ~= color.a
+    local editChanged = arcs.editing ~= editing
+    if arcs.reminderScale ~= settings.scale then
+        arcs:SetScale(1 / settings.scale)
+        arcs.reminderScale = settings.scale
+    end
+    local width, height = SHIELD_ARC_WIDTH * size, SHIELD_ARC_HEIGHT * size
+    if resized then arcs.fillBar:SetSize(width, height) end
+    for _, side in ipairs(SHIELD_ARC_SIDES) do
+        local anchor = arcs[side.key]
+        local shown = settings.chargeArcSide == "BOTH" or settings.chargeArcSide == side.mode
+        if arcs.side ~= settings.chargeArcSide then anchor:SetShown(shown) end
+        if editing or editChanged then anchor:EnableMouse(editing and shown) end
+        if editChanged then anchor.clip:SetShown(not editing) end
+        local defaultX = side.direction * (SHIELD_ARC_DIAMETER - SHIELD_ARC_WIDTH) / 2
+        if not anchor.isDragging then AnchorEchoDisplay(anchor, side.point, defaultX) end
+        local position = iSTSettings[side.point]
+        local x, y = position and position[1] or defaultX, position and position[2] or 0
+        if anchor.clipX ~= x or anchor.clipY ~= y then
+            anchor.clip:ClearAllPoints()
+            anchor.clip:SetPoint("TOPLEFT", arcs.fill, "TOPLEFT", x, y)
+            anchor.clip:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT")
+            anchor.clipX, anchor.clipY = x, y
+        end
+        if resized then anchor:SetSize(width, height) end
+        if resized or recolored or editChanged then
+            for _, segment in ipairs(anchor.segments) do
+                if resized then
+                    for _, texture in ipairs({ segment.track, segment.active }) do
+                        texture:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -segment.top * size)
+                        texture:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, height - segment.bottom * size)
+                    end
+                end
+                if recolored or editChanged then
+                    segment.track:SetVertexColor(color.r, color.g, color.b, color.a * (editing and 1 or 0.27))
+                    segment.active:SetVertexColor(color.r, color.g, color.b, color.a)
+                end
+            end
+        end
+    end
+    if recolored then arcs.color = CopyColor(color) end
+    arcs.size, arcs.editing, arcs.side = size, editing, settings.chargeArcSide
+end
+
+function iST:ResetHolyShieldChargeArcPositions()
+    for _, side in ipairs(SHIELD_ARC_SIDES) do iSTSettings[side.point] = nil end
+    self:UpdateReminders()
+end
+
 local function CreateEchoSideLine(side)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:SetFrameStrata("MEDIUM")
