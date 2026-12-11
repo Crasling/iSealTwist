@@ -98,6 +98,13 @@ for _, spell in ipairs(iST.WrathEchoSpells) do iST.WrathEchoSpellIDs[spell.id] =
 local UNSEALED_WRATH_TALENT_ID = 1310735
 iST.UnsealedWrathTalentID = UNSEALED_WRATH_TALENT_ID
 
+local CYRILLIC_SEAL_FONT = "Fonts\\FRIZQT___CYR.TTF"
+local CYRILLIC_SEAL_FONT_VARIANTS = {
+    ["FONTS\\ARIALN.TTF"] = "Fonts\\ARIALN_CYR.TTF",
+    ["FONTS\\MORPHEUS.TTF"] = "Fonts\\MORPHEUS_CYR.TTF",
+    ["FONTS\\SKURRI.TTF"] = "Fonts\\SKURRI_CYR.TTF",
+}
+
 iST.FONT_CHOICES = {
     { value = "FRIZQT",   label = "Friz Quadrata", path = "Fonts\\FRIZQT__.TTF" },
     { value = "ARIALN",   label = "Arial Narrow",   path = "Fonts\\ARIALN.TTF" },
@@ -107,7 +114,7 @@ iST.FONT_CHOICES = {
     { value = "2002B",    label = "2002 Bold",      path = "Fonts\\2002B.TTF" },
     { value = "ARKAI_T",  label = "Arkai",          path = "Fonts\\ARKai_T.TTF" },
     { value = "BLEI00D",  label = "Blei",           path = "Fonts\\bLEI00D.TTF" },
-    { value = "FRIZ_CYR", label = "Friz Cyrillic",  path = "Fonts\\FRIZQT___CYR.TTF" },
+    { value = "FRIZ_CYR", label = "Friz Cyrillic",  path = CYRILLIC_SEAL_FONT },
     { value = "K_PAGE",   label = "Page Text",      path = "Fonts\\K_PAGETEXT.TTF" },
     { value = "K_DAMAGE", label = "Damage",         path = "Fonts\\K_Damage.TTF" },
 }
@@ -654,6 +661,17 @@ function iST:GetBarFontPath()
     return self.FONT_CHOICES[1].path
 end
 
+function iST:GetSealLabelFontPath(fontPath)
+    if not GetLocale or GetLocale() ~= "ruRU" then return fontPath end
+
+    -- SetFont can load a font even when it lacks glyphs for Russian spell names.
+    local variant = CYRILLIC_SEAL_FONT_VARIANTS[fontPath:upper()]
+    if variant and self:IsDisplayFontAvailable(variant) then return variant end
+    if self:IsDisplayFontAvailable(CYRILLIC_SEAL_FONT) then return CYRILLIC_SEAL_FONT end
+    if self:IsDisplayFontAvailable(STANDARD_TEXT_FONT) then return STANDARD_TEXT_FONT end
+    return fontPath
+end
+
 function iST:GetAvailableFontChoices()
     local choices = {}
     local function add(value, label, path)
@@ -693,7 +711,9 @@ function iST:ApplyBarTypography()
     ApplyFont(bar.timeText, swingSize, "OUTLINE")
     ApplyFont(bar.speedText, swingSize, "OUTLINE")
     ApplyFont(bar.latencyText, iSTSettings.latencyTextSize or 9, "OUTLINE")
-    ApplyFont(bar.sealText, iSTSettings.sealTextSize or 10, "OUTLINE")
+    if bar.sealText then
+        bar.sealText:SetFont(self:GetSealLabelFontPath(fontPath), iSTSettings.sealTextSize or 10, "OUTLINE")
+    end
     local stackSize = iSTSettings.stackCounterTextSize or 16
     ApplyFont(bar.stackCountValue, stackSize, "THICKOUTLINE")
     ApplyFont(bar.stackCountTotal, stackSize, "THICKOUTLINE")
@@ -2585,7 +2605,7 @@ end
 
 -- Seal-pair macro
 local TWIST_MACRO_NAME = "SealTwist"
-local TWIST_MACRO_ICON = "INV_Hammer_04"
+local TWIST_MACRO_ICON = 134400 -- Question mark lets #showtooltip choose the icon.
 
 function iST:BuildTwistMacroBody(fromSeal, intoSeal)
     fromSeal = fromSeal or iSTSettings.twistFromSeal
@@ -2625,6 +2645,13 @@ local function IsManagedTwistMacro(addon, body)
     return false
 end
 
+local function HasFixedTwistMacroIcon(macroIndex)
+    if not (C_Macro and C_Macro.GetSelectedMacroIcon) then return false end
+    -- GetMacroInfo can show the resolved spell icon. Read the icon chosen in the editor.
+    local ok, icon = pcall(C_Macro.GetSelectedMacroIcon, macroIndex)
+    return ok and not IsSecret(icon) and type(icon) == "number" and icon > 0 and icon ~= TWIST_MACRO_ICON
+end
+
 function iST:RefreshTwistMacro()
     if not iSTSettings then return false end
     if InCombatLockdown and InCombatLockdown() then return false end
@@ -2632,15 +2659,15 @@ function iST:RefreshTwistMacro()
     local macroIndex = GetMacroIndexByName(TWIST_MACRO_NAME)
     if not macroIndex or macroIndex == 0 then return false end
 
-    local _, icon, currentBody = GetMacroInfo(macroIndex)
+    local _, _, currentBody = GetMacroInfo(macroIndex)
     if not IsManagedTwistMacro(self, currentBody) then return false end
 
     local desiredBody = self:BuildTwistMacroBody()
     if not desiredBody then return false end
 
     local macroUpdated = false
-    if currentBody ~= desiredBody then
-        local ok, err = pcall(EditMacro, macroIndex, TWIST_MACRO_NAME, icon or TWIST_MACRO_ICON, desiredBody)
+    if NormalizeMacroBody(currentBody) ~= NormalizeMacroBody(desiredBody) or HasFixedTwistMacroIcon(macroIndex) then
+        local ok, err = pcall(EditMacro, macroIndex, TWIST_MACRO_NAME, TWIST_MACRO_ICON, desiredBody)
         if not ok then
             print(L["PrintPrefix"] .. Colors.Red .. "Failed to update macro " .. TWIST_MACRO_NAME .. ": " .. tostring(err) .. Colors.Reset)
             return false
@@ -2648,7 +2675,7 @@ function iST:RefreshTwistMacro()
 
         -- Read the body back; a successful call does not guarantee the edit stuck.
         local _, _, updatedBody = GetMacroInfo(macroIndex)
-        if NormalizeMacroBody(updatedBody) ~= NormalizeMacroBody(desiredBody) then
+        if NormalizeMacroBody(updatedBody) ~= NormalizeMacroBody(desiredBody) or HasFixedTwistMacroIcon(macroIndex) then
             print(L["PrintPrefix"] .. Colors.Red .. "Failed to update macro " .. TWIST_MACRO_NAME .. "." .. Colors.Reset)
             return false
         end
@@ -2705,6 +2732,9 @@ function iST:CreateTwistMacro()
     if existingIndex and existingIndex > 0 then
         local _, _, existingBody = GetMacroInfo(existingIndex)
         if NormalizeMacroBody(existingBody) == NormalizeMacroBody(macroBody) then
+            if HasFixedTwistMacroIcon(existingIndex) and IsManagedTwistMacro(self, existingBody) then
+                return self:RefreshTwistMacro()
+            end
             iSTSettings.macroCreated = true
             iSTSettings.generatedMacroBody = existingBody
             return true
@@ -2934,6 +2964,8 @@ local function OnEvent(self, event, ...)
         local loadedAddon = ...
         if loadedAddon == addonName then
             iST:OnAddonLoaded()
+        elseif loadedAddon == "Blizzard_CombatText" and iST.ConfigureBlizzardHammerAlert then
+            iST:ConfigureBlizzardHammerAlert()
         end
         return
     end

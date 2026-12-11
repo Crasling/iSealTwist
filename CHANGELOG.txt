@@ -2,6 +2,17 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.10.6 - Ability Cooldowns & Reminders
+--------------------------------------------------------------------------------
+[ADDED] Ability icons show a cooldown sweep. Choose countdown numbers, gray styling, or hide the display during cooldown.
+[ADDED] Holy Strike shows readiness and cooldown in Ability Displays.
+[ADDED] Choose a Blessing to track for each specialization.
+[ADDED] Hide reminders and ability displays in battlegrounds.
+[IMPROVED] The Hammer of Wrath cue appears faster below 20% health, with an option to hide Blizzard's spell-ready text.
+[IMPROVED] The SealTwist macro icon follows the spell it will cast.
+[FIXED] Seal names render correctly in Russian on the swing bar and in its preview.
+[FIXED] Seal expiry warnings show the active Seal's icon.
+
 v0.10.5 - Ability Displays & Settings
 --------------------------------------------------------------------------------
 [ADDED] Optional displays for Hammer of Wrath, Judgement, Swift Judgement, Holy Shock, Divine Favor, and Holy Shield. Track Judgement's cooldown and Holy Shield's charges and duration, with optional movable charge arcs.

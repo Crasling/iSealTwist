@@ -2,6 +2,7 @@ local _, iST = ...
 local L = iST.L
 local FURY_SPELL = 25780
 local HAMMER_THRESHOLD = 0.20
+local HAMMER_REFRESH_SECONDS = 0.05
 local FURY_RESTRICTED_READ = "restricted aura lookup unavailable"
 local ATTRACTOR_ITEM, CENSER_ITEM, AWARENESS_SPELL = 281371, 275730, 1297774
 local WELL_FED_SPELL, WELL_RESTED_SPELL, RESTED_STACK_TARGET = 19705, 429959, 3
@@ -19,52 +20,62 @@ local OWN_BUFF_FILTER = "HELPFUL|PLAYER"
 local EXTERNAL_BUFF_FILTER = "HELPFUL|!PLAYER"
 local CAPITAL_MAPS = { [1453] = "Alliance", [1454] = "Horde", [1455] = "Alliance",
     [1456] = "Horde", [1457] = "Alliance", [1458] = "Horde" }
+local ABILITY_COOLDOWN_MODES = { HIDE = true, TIMER = true, GRAY_TIMER = true, GRAY = true }
 
-iST.AbilityReminderKinds = { "HAMMER", "JUDGEMENT", "HOLY_SHIELD", "SWIFT_JUDGEMENT", "HOLY_SHOCK", "DIVINE_FAVOR" }
+iST.AbilityReminderKinds = { "HAMMER", "JUDGEMENT", "HOLY_STRIKE", "HOLY_SHIELD", "SWIFT_JUDGEMENT", "HOLY_SHOCK", "DIVINE_FAVOR" }
 iST.AbilityReminders = {
     HAMMER = { ranks = iST.HammerOfWrathRanks, healthBelow = HAMMER_THRESHOLD, x = 0, y = 100 },
-    JUDGEMENT = { ranks = { 20271 }, needsSeal = true, ready = true, cooldown = true, x = 0, y = 144 },
+    JUDGEMENT = { ranks = { 20271 }, needsSeal = true, ready = true, cooldownMode = "TIMER", x = 0, y = 144 },
+    HOLY_STRIKE = { ranks = { 10333, 10332, 5569, 2495, 680, 1866, 678, 679 }, ready = true, cooldownMode = "TIMER", x = 0, y = 232 },
     HOLY_SHIELD = { ranks = { 1239570, 20928, 20927, 20925 }, talent = 20925, aura = true,
         maxCharges = 4, x = -210, y = 100 },
     SWIFT_JUDGEMENT = { ranks = { 1310994 }, talent = 1310994, needsSeal = true, ready = true, x = 0, y = 188 },
     HOLY_SHOCK = { ranks = { 20930, 20929, 20473, 1311606 }, talent = 1311606, friendly = true, healthBelow = 1, x = 210, y = 100 },
     DIVINE_FAVOR = { ranks = { 20216 }, talent = 20216, aura = true, x = 210, y = 144 },
 }
-local activeAbilityTalents, abilityTalentsComplete, abilityTalentRefreshPending
+local activeAbilityTalents, abilityTalentsComplete, talentRefreshPending
+local activeBlessingSpec
 
 iST.ReminderDefaults = {
     FURY = { enabled = false, showIcon = true, showTime = true, locked = true, scale = 1,
         warningSeconds = 60, protOnly = false, dungeonsOnly = false, partyOnly = false,
+        hideInBattlegrounds = false,
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Sharp Pulse",
         point = { "CENTER", "CENTER", -180, -120 } },
     SEAL = { enabled = false, showIcon = true, showTime = true, locked = true, scale = 1,
         warningSeconds = 5, onlyInCombat = false, hideAfterIdle = false,
+        hideInBattlegrounds = false,
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Alert Tick",
         point = { "CENTER", "CENTER", 180, -120 } },
     BLESSING = { enabled = false, showIcon = true, showTime = true, scale = 1,
-        warningSeconds = 60, onlyInCombat = false, spell = "MIGHT",
+        warningSeconds = 60, onlyInCombat = false, spell = "MIGHT", secondarySpell = "PRIMARY",
+        hideInBattlegrounds = false,
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Soft Chime",
         point = { "CENTER", "CENTER", -180, -165 } },
     AURA = { enabled = false, showIcon = true, showTime = false, scale = 1,
         warningSeconds = 0, onlyInCombat = false, spell = "ANY",
+        hideInBattlegrounds = false,
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Soft Chime",
         point = { "CENTER", "CENTER", 180, -165 } },
     AWARENESS = { enabled = false, showIcon = true, showTime = true, scale = 1,
         warningSeconds = 60, hideInCombat = true,
+        hideInBattlegrounds = true,
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Soft Chime",
         point = { "CENTER", "CENTER", 0, -200 } },
     WELL_FED = { enabled = false, showIcon = true, showTime = true, scale = 1,
         warningSeconds = 60, hideInCombat = true,
+        hideInBattlegrounds = true,
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Soft Chime",
         point = { "CENTER", "CENTER", 0, -238 } },
     WELL_RESTED = { enabled = false, showIcon = true, showTime = true, scale = 1,
         warningSeconds = 0, hideInCombat = true,
+        hideInBattlegrounds = true,
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Soft Chime",
         point = { "CENTER", "CENTER", 0, -276 } },
@@ -78,6 +89,8 @@ for _, kind in ipairs(iST.AbilityReminderKinds) do
     iST.ReminderDefaults[kind] = {
         enabled = false, showIcon = true, showText = true, scale = 1,
         onlyInCombat = kind ~= "HAMMER" and not ability.aura,
+        cooldownMode = ability.cooldownMode or "HIDE",
+        hideInBattlegrounds = false,
         point = { "CENTER", "CENTER", ability.x, ability.y },
     }
     if ability.maxCharges then
@@ -88,10 +101,12 @@ for _, kind in ipairs(iST.AbilityReminderKinds) do
     end
 end
 iST.ReminderDefaults.HAMMER.retOnly = false
+iST.ReminderDefaults.HAMMER.hideBlizzardAlert = false
 iST.GenericReminderKinds = { WELL_FED = true, AWARENESS = true, WELL_RESTED = true }
 local reminderTitles = {
     FURY = "ReminderFury", SEAL = "ReminderSeal", BLESSING = "ReminderBlessing", AURA = "ReminderAura",
     HAMMER = "ReminderHammer", JUDGEMENT = "ReminderJudgement", SWIFT_JUDGEMENT = "ReminderSwiftJudgement",
+    HOLY_STRIKE = "ReminderHolyStrike",
     HOLY_SHIELD = "ReminderHolyShield", HOLY_SHOCK = "ReminderHolyShock", DIVINE_FAVOR = "ReminderDivineFavor",
     AWARENESS = "ReminderAwareness", WELL_FED = "ReminderWellFed", WELL_RESTED = "ReminderWellRested",
 }
@@ -130,6 +145,85 @@ local function read(callback, ...)
     for index = 2, result.n do if secret(result[index]) then return nil end end
     return unpack(result, 2, result.n)
 end
+
+local reminderInstanceType
+local function GetReminderInstanceType()
+    if reminderInstanceType == nil then
+        local inInstance, kind = read(IsInInstance)
+        if inInstance == false then
+            reminderInstanceType = "none"
+        elseif inInstance == true and type(kind) == "string" then
+            reminderInstanceType = kind
+        end
+    end
+    return reminderInstanceType
+end
+
+local function HiddenInBattleground(settings)
+    return settings.hideInBattlegrounds and GetReminderInstanceType() == "pvp"
+end
+
+local function ReplacesBlizzardHammerAlert()
+    local settings = iSTSettings and iSTSettings.reminders and iSTSettings.reminders.HAMMER
+    return settings and iSTSettings.enabled and settings.enabled and settings.hideBlizzardAlert
+        and not HiddenInBattleground(settings)
+end
+
+local function CanHideBlizzardHammerAlert()
+    if not ReplacesBlizzardHammerAlert() then return false end
+    local hammer = iST.ReminderFrames and iST.ReminderFrames.HAMMER
+    if not hammer or not number(hammer.abilityRank) then return false end
+    -- Blizzard can render the prompt before iST receives the target update.
+    local settings = iSTSettings.reminders.HAMMER
+    if settings.retOnly and iST.State.ReminderTalentTree ~= "RETRIBUTION" then return false end
+    return not settings.onlyInCombat or read(InCombatLockdown) == true or read(UnitAffectingCombat, "player") == true
+end
+
+local pendingSpellAlert
+local function HideBlizzardHammerAlert(combatText, message, _, _, _, _, displayType)
+    pendingSpellAlert = nil
+    if not CanHideBlizzardHammerAlert() then return end
+
+    local lines = combatText.activeFontStrings
+    local line = lines and lines[#lines]
+    if not line then return end
+    if secret(message) then
+        if not secret(displayType) and displayType == "crit" and line.scrollTime == 0 then pendingSpellAlert = line end
+        return
+    end
+
+    local name = iST.ReminderFrames.HAMMER.spellName
+    if type(message) ~= "string" or not name or not message:find(name, 1, true) then return end
+    local label = message:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[%w_]+:", ""):gsub("|r", ""):match("^%s*(.-)%s*$")
+    label = label:match("^<%s*(.-)%s*>$") or label
+    if (label == name or label == name .. "!") and read(line.GetText, line) == message then
+        pcall(line.Hide, line)
+    end
+end
+
+local function HideRestrictedSpellAlert(combatText, event, category)
+    local line = pendingSpellAlert
+    pendingSpellAlert = nil
+    -- Forever exposes the event category even when the displayed spell name is restricted.
+    local lines = combatText.activeFontStrings
+    if line and lines and lines[#lines] == line and line.scrollTime == 0
+        and event == "COMBAT_TEXT_UPDATE" and not secret(category) and category == "SPELL_ACTIVE" then
+        pcall(line.Hide, line)
+    end
+end
+
+local hookedCombatText
+function iST:ConfigureBlizzardHammerAlert()
+    if not ReplacesBlizzardHammerAlert() then return end
+    local frame = _G.CombatText
+    if frame and frame ~= hookedCombatText and type(frame.AddMessage) == "function" and type(frame.HookScript) == "function"
+        and type(frame.activeFontStrings) == "table" and type(hooksecurefunc) == "function"
+        and pcall(frame.HookScript, frame, "OnEvent", HideRestrictedSpellAlert)
+        and pcall(hooksecurefunc, frame, "AddMessage", HideBlizzardHammerAlert) then
+        hookedCombatText = frame
+    end
+end
+
 local function buffRemindersEnabled()
     for _, kind in ipairs(iST.BuffReminderKinds) do
         local settings = iSTSettings and iSTSettings.reminders and iSTSettings.reminders[kind]
@@ -163,21 +257,9 @@ end
 local previewUntil, nextTalentTreeRead = {}, 0
 local lastSealCombatAt = GetTime()
 local capitalMap, nextCapitalCheck = nil, 0
-local reminderInstanceType, awarenessItem, playerLevel
+local awarenessItem, playerLevel
 local awarenessItemLabels = { [ATTRACTOR_ITEM] = "ReminderAttractorItem", [CENSER_ITEM] = "ReminderCenserItem" }
 local awarenessItemNames = {}
-
-local function GetReminderInstanceType()
-    if reminderInstanceType == nil then
-        local inInstance, kind = read(IsInInstance)
-        if inInstance == false then
-            reminderInstanceType = "none"
-        elseif inInstance == true and type(kind) == "string" then
-            reminderInstanceType = kind
-        end
-    end
-    return reminderInstanceType
-end
 
 function iST:CanUseWellRestedReminder()
     if not playerLevel then
@@ -256,6 +338,14 @@ function iST:GetReminderSpellOptions(kind)
     return options
 end
 
+local function NormalizeReminderSpell(kind, selection, fallback)
+    if selection == "ANY" then return selection end
+    for _, spell in ipairs(remindersBySpell[kind]) do
+        if spell.key == selection then return selection end
+    end
+    return fallback
+end
+
 function iST:InitializeReminderSettings()
     if type(iSTSettings.reminders) ~= "table" then iSTSettings.reminders = {} end
     for kind, defaults in pairs(self.ReminderDefaults) do
@@ -274,6 +364,7 @@ function iST:InitializeReminderSettings()
         if ability then
             settings.hideOnTaxi, settings.hideWhileDead, settings.hideInCapitals = nil, nil, nil
             if not (settings.showIcon or settings.showText) then settings.showText = true end
+            if not ABILITY_COOLDOWN_MODES[settings.cooldownMode] then settings.cooldownMode = defaults.cooldownMode end
             if ability.maxCharges then
                 if settings.chargeArcSide ~= "LEFT" and settings.chargeArcSide ~= "RIGHT" then
                     settings.chargeArcSide = "BOTH"
@@ -296,12 +387,9 @@ function iST:InitializeReminderSettings()
         if defaults.soundChoice and not self:IsSoundChoiceValid(settings.soundChoice) then
             settings.soundChoice = defaults.soundChoice
         end
-        if defaults.spell and settings.spell ~= "ANY" then
-            local found = false
-            for _, spell in ipairs(remindersBySpell[kind]) do
-                if spell.key == settings.spell then found = true; break end
-            end
-            if not found then settings.spell = defaults.spell end
+        if defaults.spell then settings.spell = NormalizeReminderSpell(kind, settings.spell, defaults.spell) end
+        if kind == "BLESSING" then
+            settings.secondarySpell = NormalizeReminderSpell(kind, settings.secondarySpell, defaults.secondarySpell)
         end
         local anchors = { CENTER = true, TOP = true, BOTTOM = true, LEFT = true, RIGHT = true,
             TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
@@ -309,6 +397,23 @@ function iST:InitializeReminderSettings()
         if type(point) ~= "table" or not anchors[point[1]] or not anchors[point[2]]
             or not number(point[3]) or not number(point[4]) then settings.point = { unpack(defaults.point) } end
     end
+end
+
+local function RefreshBlessingSpec()
+    local group = read(C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup, false, false)
+    if group == 1 or group == 2 then
+        activeBlessingSpec = group
+    elseif not activeBlessingSpec then
+        activeBlessingSpec = 1
+    end
+end
+
+local function GetBlessingSelection(settings)
+    if settings.secondarySpell ~= "PRIMARY" then
+        if not activeBlessingSpec then RefreshBlessingSpec() end
+        if activeBlessingSpec == 2 then return settings.secondarySpell end
+    end
+    return settings.spell
 end
 
 local function refreshReminderTalentTree()
@@ -448,18 +553,25 @@ local function BuildEatingWatch()
     return { ids = mealSpellFamilies, names = names, auras = {}, anyCaster = true }
 end
 
-local function SyncBuffWatches(paladinVisible, genericVisible, restedEligible)
+local function BuffReminderVisible(kind, settings, paladinVisible)
+    local allowed = iST.GenericReminderKinds[kind] and iSTSettings.enabled or paladinVisible
+    return allowed and not HiddenInBattleground(settings)
+end
+
+local function SyncBuffWatches(paladinVisible, restedEligible)
     for kind in pairs(remindersBySpell) do
         local settings = iSTSettings.reminders[kind]
         local watch = buffWatches[kind]
-        local generic = iST.GenericReminderKinds[kind]
-        local visible = generic and genericVisible or not generic and paladinVisible
-        local selection = settings.spell or kind
+        local visible = BuffReminderVisible(kind, settings, paladinVisible)
         if not visible or not settings.enabled or (kind == "WELL_RESTED" and not restedEligible) then
             buffWatches[kind] = nil
-        elseif not watch or watch.selection ~= selection then
-            buffWatches[kind] = BuildBuffWatch(kind, selection)
-            nextBuffScan = 0
+            if kind == "BLESSING" then activeBlessingSpec = nil end
+        else
+            local selection = kind == "BLESSING" and GetBlessingSelection(settings) or settings.spell or kind
+            if not watch or watch.selection ~= selection then
+                buffWatches[kind] = BuildBuffWatch(kind, selection)
+                nextBuffScan = 0
+            end
         end
     end
     if restedEligible and iSTSettings.reminders.WELL_RESTED.showTime then
@@ -884,7 +996,7 @@ function iST:InitializeReminders()
         frame:EnableMouse(false)
         frame:RegisterForDrag("LeftButton")
         local ability = self.AbilityReminders[kind]
-        if ability and ability.cooldown then
+        if ability and (not ability.aura or ability.maxCharges) then
             frame.readyGate = CreateFrame("Frame", nil, frame)
             frame.readyGate:SetAllPoints(frame)
             frame.readyGate:EnableMouse(false)
@@ -896,7 +1008,7 @@ function iST:InitializeReminders()
             frame.usabilityGate = CreateFrame("Frame", nil, frame.rangeGate)
             frame.usabilityGate:SetAllPoints(frame.rangeGate)
         end
-        CreateReminderArtwork(frame, frame.usabilityGate, ability ~= nil)
+        CreateReminderArtwork(frame, frame.usabilityGate or frame.readyGate, ability ~= nil)
         frame:SetScript("OnDragStart", function(self)
             if iST.State.EditMode and not iSTSettings.barLocked and iST:IsReminderEnabled(reminderKind)
                 and not (InCombatLockdown and InCombatLockdown()) then
@@ -925,6 +1037,7 @@ end
 function iST:ApplyReminderSettings()
     if not self.ReminderFrames then return end
     nextBuffScan = 0
+    if iSTSettings.reminders.BLESSING.secondarySpell == "PRIMARY" then activeBlessingSpec = nil end
     for kind, frame in pairs(self.ReminderFrames) do
         local settings = iSTSettings.reminders[kind]
         frame:SetScale(settings.scale)
@@ -934,6 +1047,7 @@ function iST:ApplyReminderSettings()
     end
     self.State.FuryNextCheckAt = 0
     self:UpdateReminders()
+    self:ConfigureBlizzardHammerAlert()
 end
 
 function iST:PreviewReminder(kind)
@@ -1035,6 +1149,11 @@ local function CreateAbilityHealthCurve(threshold)
     return curve
 end
 
+local function SetAbilityHealthAlpha(frame, alpha)
+    frame.artwork:SetAlpha(alpha)
+    if frame.cooldownRow then frame.cooldownRow.artwork:SetAlpha(alpha) end
+end
+
 local function UpdateAbilityHealth(frame, threshold)
     if frame.healthCurve == nil then
         local ok, curve = pcall(CreateAbilityHealthCurve, threshold)
@@ -1043,13 +1162,13 @@ local function UpdateAbilityHealth(frame, threshold)
     if frame.healthCurve then
         -- WoW evaluates the threshold for display, including when health is restricted.
         local ok, alpha = pcall(UnitHealthPercent, "target", false, frame.healthCurve)
-        if ok and (secret(alpha) or number(alpha)) and pcall(frame.artwork.SetAlpha, frame.artwork, alpha) then return end
+        if ok and (secret(alpha) or number(alpha)) and pcall(SetAbilityHealthAlpha, frame, alpha) then return end
     end
     local current = read(UnitHealth, "target", false)
     local maximum = read(UnitHealthMax, "target")
     local below = number(current) and number(maximum) and current > 0 and maximum > 0
         and current / maximum < threshold
-    frame.artwork:SetAlpha(below and 1 or 0)
+    SetAbilityHealthAlpha(frame, below and 1 or 0)
 end
 
 local function ApplyAbilityGate(frame, value, whenTrue, whenFalse)
@@ -1079,35 +1198,55 @@ local function ReadAbilityCooldown(spellID)
     return start, length
 end
 
-local function UpdateJudgementCooldown(row, spellID, durationOK, duration)
-    if durationOK and not secret(duration) and duration == nil then
-        row:SetAlpha(0)
-        return
-    end
-    if durationOK and not secret(duration) and duration then
-        local activeOK, isActive = pcall(duration.IsActive, duration)
-        if activeOK and (secret(isActive) or isActive == true) then
-            local timeOK, remaining = pcall(duration.GetRemainingDuration, duration)
-            if timeOK and (secret(remaining) or number(remaining))
-                and pcall(row.timer.SetFormattedText, row.timer, "%.1fs", remaining) then
-                ApplyAbilityGate(row, isActive, 1, 0)
-                return
-            end
-        elseif activeOK and isActive == false then
-            row:SetAlpha(0)
-            return
+local function ReadAbilityCooldownState(spellID)
+    local ok, duration = pcall(C_Spell.GetSpellCooldownDuration, spellID, true)
+    if ok and not secret(duration) then
+        if duration == nil then return false end
+        local activeOK, active = pcall(duration.IsActive, duration)
+        if activeOK and (secret(active) or type(active) == "boolean") then
+            return active, duration
         end
     end
     local start, length = ReadAbilityCooldown(spellID)
+    if length then
+        local remaining = length > 0 and start + length - GetTime() or 0
+        return remaining > 0, nil, remaining, start, length
+    end
+end
+
+local function UpdateCooldownSweep(sweep, spellID, duration, start, length)
+    if duration and pcall(sweep.SetCooldownFromDurationObject, sweep, duration, true) then
+        sweep:Show()
+        return
+    end
+    if duration then start, length = ReadAbilityCooldown(spellID) end
     if length and length > 0 then
-        local remaining = start + length - GetTime()
-        if remaining > 0 then
-            row.timer:SetText(remainingText(remaining))
-            row:SetAlpha(1)
+        sweep:SetCooldown(start, length)
+        sweep:Show()
+    else
+        sweep:Hide()
+    end
+end
+
+local function UpdateAbilityCooldown(row, spellID, active, duration, remaining, start, length)
+    ApplyAbilityGate(row, active, 1, 0)
+    local coolingDown = secret(active) or active == true
+    if row.cooldownSweep then
+        if row.displayIcon and coolingDown then
+            UpdateCooldownSweep(row.cooldownSweep, spellID, duration, start, length)
+        else
+            row.cooldownSweep:Hide()
+        end
+    end
+    if not row.displayHasDetail or not coolingDown then return end
+    if duration then
+        local ok, seconds = pcall(duration.GetRemainingDuration, duration)
+        if ok and (secret(seconds) or number(seconds))
+            and pcall(row.timer.SetFormattedText, row.timer, "%.1fs", seconds) then
             return
         end
     end
-    row:SetAlpha(0)
+    row.timer:SetText(remaining and remainingText(remaining) or "")
 end
 
 local function HasLivingAbilityTarget(ability)
@@ -1133,18 +1272,20 @@ local function ReadAbilityAvailability(frame, spellCheck, bookCheck, ...)
 end
 
 local function UpdateAbilityReadiness(frame, ability)
-    local display = frame.castRow or frame.readyGate or frame
-    local spellID = frame.abilityRank
-    if not HasLivingAbilityTarget(ability) then
-        display:SetAlpha(0)
-        if frame.cooldownRow then frame.cooldownRow:SetAlpha(0) end
+    local display = frame.castRow or frame.readyGate
+    local cooldown = frame.cooldownLive and frame.cooldownRow
+    if not (ability.aura and not ability.maxCharges) and not HasLivingAbilityTarget(ability) then
+        if display then display:SetAlpha(0) end
+        if cooldown then cooldown:SetAlpha(0) end
         return
     end
-    local durationOK, duration
-    if frame.cooldownRow then
-        durationOK, duration = pcall(C_Spell.GetSpellCooldownDuration, spellID, true)
-        UpdateJudgementCooldown(frame.cooldownRow, spellID, durationOK, duration)
+    local active
+    if cooldown then
+        local duration, remaining, start, length
+        active, duration, remaining, start, length = ReadAbilityCooldownState(frame.abilityRank)
+        UpdateAbilityCooldown(cooldown, frame.abilityRank, active, duration, remaining, start, length)
     end
+    if not frame.abilityLive then return end
     if ability.needsSeal and not iST:HasActiveSeal() then
         display:SetAlpha(0)
         return
@@ -1159,36 +1300,22 @@ local function UpdateAbilityReadiness(frame, ability)
         display:SetAlpha(0)
         return
     end
-    ApplyAbilityGate(frame.usabilityGate or display.artwork, usable, 1, 0)
+    local usability = frame.usabilityGate or (frame.castRow and frame.castRow.artwork) or frame.artwork
+    ApplyAbilityGate(usability, usable, 1, 0)
     if frame.rangeGate then ApplyAbilityGate(frame.rangeGate, inRange, 1, 0) end
 
-    -- Check the spell's own cooldown and keep its opacity separate from target health.
-    if durationOK == nil then
-        durationOK, duration = pcall(C_Spell.GetSpellCooldownDuration, spellID, true)
-    end
-    if durationOK and not secret(duration) then
-        if duration then
-            local ok, active = pcall(duration.IsActive, duration)
-            if ok and (secret(active) or type(active) == "boolean") then
-                ApplyAbilityGate(display, active, 0, 1)
-                return
-            end
-        elseif duration == nil then
-            display:SetAlpha(1)
-            return
-        end
-    end
-    local _, seconds = ReadAbilityCooldown(spellID)
-    display:SetAlpha(seconds == 0 and 1 or 0)
+    if not cooldown then active = ReadAbilityCooldownState(frame.abilityRank) end
+    ApplyAbilityGate(display, active, 0, 1)
 end
 
 local UpdateAbilityDisplay
 
 local function TickAbilityDisplay(frame, delta)
     frame.abilityElapsed = frame.abilityElapsed + delta
+    local hammer = frame.abilityKind == "HAMMER"
     -- Usability events cover spell state changes. A short check also catches
     -- range changes and cooldown expiry without waiting for another cast.
-    if frame.abilityElapsed < 0.15 then return end
+    if frame.abilityElapsed < (hammer and HAMMER_REFRESH_SECONDS or 0.15) then return end
     frame.abilityElapsed = 0
     if frame.abilityAuraExpiry then
         local now = GetTime()
@@ -1201,25 +1328,37 @@ local function TickAbilityDisplay(frame, delta)
                 frame.displayDuration = text
             end
         end
-    elseif frame.abilityLive then
-        UpdateAbilityReadiness(frame, iST.AbilityReminders[frame.abilityKind])
+    elseif frame.abilityLive or frame.cooldownLive then
+        local ability = iST.AbilityReminders[frame.abilityKind]
+        -- The health and usability reads can update after the threshold event.
+        if hammer then UpdateAbilityHealth(frame, ability.healthBelow) end
+        UpdateAbilityReadiness(frame, ability)
     end
 end
 
-local function ApplyAbilityDisplayStyle(row, settings, icon, message, hasDetail, useParentSize)
+local function ApplyAbilityDisplayStyle(row, settings, icon, message, hasDetail, useParentSize, gray)
     local showIcon, showText = settings.showIcon, settings.showText
     local fontPath = iST:GetBarFontPath()
     if row.abilityFont == fontPath and row.displayIcon == showIcon and row.displayText == showText
-        and row.displayTexture == icon and row.displayMessage == message and row.displayHasDetail == hasDetail then return end
+        and row.displayTexture == icon and row.displayMessage == message and row.displayHasDetail == hasDetail
+        and row.displayGray == gray then return end
 
     row.title:SetFont(fontPath, 24, "THICKOUTLINE")
-    row.title:SetTextColor(1, 0.84, 0.40)
+    if gray then
+        row.title:SetTextColor(0.70, 0.70, 0.70)
+        row.timer:SetTextColor(0.85, 0.85, 0.85)
+        row.iconFrame:SetBackdropBorderColor(0.47, 0.47, 0.47, 0.9)
+    else
+        row.title:SetTextColor(1, 0.84, 0.40)
+        row.timer:SetTextColor(1, 0.88, 0.62)
+        row.iconFrame:SetBackdropBorderColor(0.82, 0.64, 0.29, 0.9)
+    end
     row.title:SetText(message)
     row.title:SetShown(showText)
     row.iconFrame:SetSize(40, 40)
-    row.iconFrame:SetBackdropBorderColor(0.82, 0.64, 0.29, 0.9)
     row.iconFrame:SetShown(showIcon)
     row.icon:SetTexture(icon)
+    if gray ~= nil then row.icon:SetDesaturated(gray) end
 
     row.title:ClearAllPoints()
     row.timer:ClearAllPoints()
@@ -1257,7 +1396,7 @@ local function ApplyAbilityDisplayStyle(row, settings, icon, message, hasDetail,
 
     row.abilityFont, row.displayIcon, row.displayText = fontPath, showIcon, showText
     row.displayTexture, row.displayMessage = icon, message
-    row.displayHasDetail = hasDetail
+    row.displayHasDetail, row.displayGray = hasDetail, gray
 end
 
 local AURA_WARNING_WIDTH = 640
@@ -1335,13 +1474,30 @@ local function CreateAbilityRow(frame, parent)
     return row
 end
 
+local function CreateAbilityCooldownSweep(row)
+    local sweep = CreateFrame("Cooldown", nil, row.iconFrame, "CooldownFrameTemplate")
+    sweep:SetAllPoints(row.icon)
+    sweep:SetFrameLevel(row.iconFrame:GetFrameLevel() + 1)
+    sweep:EnableMouse(false)
+    sweep:SetDrawSwipe(true)
+    sweep:SetSwipeColor(0, 0, 0, 0.72)
+    sweep:SetDrawEdge(false)
+    sweep:SetDrawBling(false)
+    sweep:SetReverse(false)
+    sweep:SetHideCountdownNumbers(true)
+    sweep.noCooldownCount = true
+    sweep:Hide()
+    row.timer:GetParent():SetFrameLevel(sweep:GetFrameLevel() + 1)
+    return sweep
+end
+
 local function CreateAbilityAura(frame, ability, settings)
     if frame.auraHost or frame.auraFailed or read(InCombatLockdown) ~= false then return end
     local host = CreateFrame("Frame", nil, frame)
     host:SetAllPoints(frame)
     host:EnableMouse(false)
     host:Hide()
-    local ok, native, presence, castRow = pcall(function()
+    local ok, native, presence, inactive, castRow = pcall(function()
         if C_AddOns and C_AddOns.LoadAddOn and C_AddOns.IsAddOnLoaded
             and not C_AddOns.IsAddOnLoaded("Blizzard_AuraContainer") then
             C_AddOns.LoadAddOn("Blizzard_AuraContainer")
@@ -1377,22 +1533,19 @@ local function CreateAbilityAura(frame, ability, settings)
                 frame.auraRow = button
             end,
         })
-        if charges then
-            local presence = CreateBuffContainer(host)
-            AddBuffPresenceGroup(presence, "activeShield", OWN_BUFF_FILTER, spellIDs)
-            local clip = CreateBuffAbsenceClip(host, presence, 1)
-            local castRow = CreateAbilityRow(frame, clip)
-            presence:SetEnabled(true)
-            container:SetEnabled(true)
-            return container, presence, castRow
-        end
+        local presence = CreateBuffContainer(host)
+        AddBuffPresenceGroup(presence, "activeBuff", OWN_BUFF_FILTER, spellIDs)
+        local clip = CreateBuffAbsenceClip(host, presence, 1)
+        local castRow = charges and CreateAbilityRow(frame, clip)
+        presence:SetEnabled(true)
         container:SetEnabled(true)
-        return container
+        return container, presence, clip, castRow
     end)
     if ok then
         frame.auraHost = host
         frame.auraContainer = native
         frame.auraPresence = presence
+        frame.auraInactive = inactive
         frame.castRow = castRow
         frame.auraTracking = true
         frame:UnregisterEvent("UNIT_AURA")
@@ -1420,18 +1573,19 @@ end
 UpdateAbilityDisplay = function(frame, kind, now, event)
     local ability = iST.AbilityReminders[kind]
     local settings = iSTSettings.reminders[kind]
-    local enabled = iSTSettings.enabled and settings.enabled
+    local enabled = iSTSettings.enabled and settings.enabled and not HiddenInBattleground(settings)
     if frame.abilityWatching ~= enabled then
         frame.abilityWatching = enabled
         frame.abilityRank = nil
         if enabled then
+            if kind == "HAMMER" then iST:ConfigureBlizzardHammerAlert() end
             frame.abilityKind = kind
             frame:SetScript("OnEvent", function(self, name)
                 if name == "SPELLS_CHANGED" or name == "PLAYER_ENTERING_WORLD" then
                     if not abilityTalentsComplete then activeAbilityTalents = nil end
                     self.abilityRank = nil
                 elseif name == "SPELL_UPDATE_COOLDOWN" or name == "SPELL_UPDATE_USABLE" then
-                    if self.abilityLive then UpdateAbilityReadiness(self, ability) end
+                    if self.abilityLive or self.cooldownLive then UpdateAbilityReadiness(self, ability) end
                     return
                 end
                 UpdateAbilityDisplay(self, kind, GetTime(), name)
@@ -1461,7 +1615,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
         else
             frame:UnregisterAllEvents()
             frame:SetScript("OnUpdate", nil)
-            frame.abilityLive = false
+            frame.abilityLive, frame.cooldownLive = false, false
             frame.abilityAuraExpiry = nil
             if frame.auraHost then frame.auraHost:Hide() end
         end
@@ -1527,17 +1681,22 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
     local aura = eligible and ability.aura and not nativeAura and ReadAbilityAura(ability.ranks)
     local expiry = aura and aura.expirationTime
     if number(expiry) and expiry > 0 and expiry <= now then aura = nil end
-    local shieldCanCast = eligible and maxCharges and (nativeAura or (not aura and not iST:ArePlayerAurasRestricted()))
-    local live = eligible and (not ability.aura or shieldCanCast) and HasLivingAbilityTarget(ability) or false
-    local liveChanged = frame.abilityLive ~= live
+    local validTarget = eligible and ((ability.aura and not maxCharges) or HasLivingAbilityTarget(ability))
+    local canShowCue = validTarget and (not ability.aura or nativeAura or (not aura and not iST:ArePlayerAurasRestricted()))
+    local live = canShowCue and (not ability.aura or maxCharges ~= nil) or false
+    local cooldownMode = settings.cooldownMode
+    local cooldownLive = canShowCue and cooldownMode ~= "HIDE" or false
+    local liveChanged = frame.abilityLive ~= live or frame.cooldownLive ~= cooldownLive
+    local modeChanged = frame.cooldownMode ~= cooldownMode
+    frame.cooldownMode = cooldownMode
     local auraExpiry = maxCharges and aura and number(expiry) and expiry > now and expiry or nil
     if liveChanged or frame.abilityAuraExpiry ~= auraExpiry then
-        frame.abilityLive = live
+        frame.abilityLive, frame.cooldownLive = live, cooldownLive
         frame.abilityAuraExpiry = auraExpiry
         frame.abilityElapsed = 0
-        frame:SetScript("OnUpdate", (live or auraExpiry) and TickAbilityDisplay or nil)
+        frame:SetScript("OnUpdate", (live or cooldownLive or auraExpiry) and TickAbilityDisplay or nil)
     end
-    if not (live or preview or nativeAura or aura) then
+    if not (live or cooldownLive or preview or nativeAura or aura) then
         if frame.auraHost then frame.auraHost:Hide() end
         frame:Hide()
         return
@@ -1554,12 +1713,20 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
         ApplyAbilityDisplayStyle(frame.castRow, settings, frame.abilityIcon, castMessage, false, true)
         frame.castRow:SetShown(live and nativeAura)
     end
-    if ability.cooldown then
-        if not frame.cooldownRow then frame.cooldownRow = CreateAbilityRow(frame, frame) end
-        ApplyAbilityDisplayStyle(frame.cooldownRow, settings, frame.abilityIcon, frame.spellName, true, true)
-        frame.cooldownRow:SetShown(live)
+    if cooldownLive then
+        -- Native buff displays hide the cooldown row while the ability's aura is active.
+        local parent = nativeAura and frame.auraInactive or frame
+        if not frame.cooldownRow then frame.cooldownRow = CreateAbilityRow(frame, parent) end
+        if frame.cooldownRow:GetParent() ~= parent then frame.cooldownRow:SetParent(parent) end
+        local hasTimer = cooldownMode == "TIMER" or cooldownMode == "GRAY_TIMER"
+        local gray = cooldownMode == "GRAY" or cooldownMode == "GRAY_TIMER"
+        ApplyAbilityDisplayStyle(frame.cooldownRow, settings, frame.abilityIcon, frame.spellName, hasTimer, true, gray)
+        if settings.showIcon and not frame.cooldownRow.cooldownSweep then
+            frame.cooldownRow.cooldownSweep = CreateAbilityCooldownSweep(frame.cooldownRow)
+        end
     end
-    frame.artwork:SetShown(not nativeAura)
+    if frame.cooldownRow then frame.cooldownRow:SetShown(cooldownLive) end
+    frame.artwork:SetShown(not nativeAura and (live or preview or not not aura))
     if frame.auraHost then
         frame.auraHost:SetShown(nativeAura)
         if nativeAura then frame:SetAlpha(1) end
@@ -1582,7 +1749,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
         end
         UpdateShieldChargeArcs(frame, settings, maxCharges, charges, false, moving and preview)
     end
-    if live and (liveChanged or rankChanged or event) then
+    if (live or cooldownLive) and (liveChanged or modeChanged or rankChanged or event) then
         if ability.healthBelow then UpdateAbilityHealth(frame, ability.healthBelow) end
         UpdateAbilityReadiness(frame, ability)
     elseif preview then
@@ -1595,6 +1762,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
         frame:SetAlpha(1)
     elseif not live then
         frame:SetAlpha(1)
+        if frame.readyGate then frame.readyGate:SetAlpha(1) end
         frame.artwork:SetAlpha(1)
     end
     frame:Show()
@@ -1621,17 +1789,18 @@ local nativeSelfWatches = {}
 local function GetNativeSelfWatch(kind)
     local watch = nativeSelfWatches[kind]
     local sealID = kind == "SEAL" and iST.State.CurrentSealID
-    if watch and (not sealID or watch.ids[sealID]) then return watch end
+    local fallbackSeal = kind == "SEAL" and iSTSettings.twistFromSeal
+    if watch and watch.fallbackSeal == fallbackSeal and (not sealID or watch.ids[sealID]) then return watch end
 
     local ids = {}
     local iconID = FURY_SPELL
     if kind == "SEAL" then
-        for id in pairs(iST.SEALS) do ids[id] = kind end
-        iconID = iST.SEAL_SPELL_IDS[iSTSettings.twistFromSeal]
+        for id, seal in pairs(iST.SEALS) do ids[id] = seal end
+        iconID = iST.SEAL_SPELL_IDS[fallbackSeal]
     else
         ids[FURY_SPELL] = kind
     end
-    watch = { ids = ids, selection = "ANY", familyCount = 1, selfOnly = true,
+    watch = { ids = ids, selection = "ANY", familyCount = 1, selfOnly = true, fallbackSeal = fallbackSeal,
         title = iST:GetReminderTitle(kind), icon = iconID and read(C_Spell and C_Spell.GetSpellTexture, iconID) }
     nativeSelfWatches[kind] = watch
     return watch
@@ -1657,10 +1826,13 @@ local function CreateBuffWarningRow(root, clip)
     return row
 end
 
-local function CreateBuffTextSlot(root, key, filter, ids)
-    local slot = CreateBuffContainer(root)
-    slot:SetPoint("TOPLEFT", root, "TOPLEFT")
-    slot:AddAuraSlot(key, filter, {
+local function CreateBuffTextSlot(root, key, filter, ids, container)
+    local slot = container and {} or CreateBuffContainer(root)
+    if not container then
+        container = slot
+        container:SetPoint("TOPLEFT", root, "TOPLEFT")
+    end
+    container:AddAuraSlot(key, filter, {
         candidateFilters = { includeSpellIDs = ids },
         initializeFrame = function(button)
             button:SetAllPoints(root)
@@ -1715,18 +1887,46 @@ local function CreateNativeBuffWarning(root, kind, watch)
     end
     if watch.minimumStacks then
         native.stacks = CreateBuffTextSlot(root, "stacks", filter, ownIDs)
+    elseif kind == "SEAL" then
+        -- Each seal has its own icon and duration text. The aura engine selects
+        -- the active slot even when the spell ID is restricted in combat.
+        native.expiring = CreateBuffContainer(root)
+        native.expiring:SetPoint("TOPLEFT", root, "TOPLEFT")
+        native.sealExpirations = {}
+        for seal, ids in pairs(families) do
+            native.sealExpirations[seal] = CreateBuffTextSlot(root, seal, filter, ids, native.expiring)
+        end
     elseif kind ~= "AURA" then
         native.expiring = CreateBuffTextSlot(root, "expiring", filter, ownIDs)
     end
     return native
 end
 
+local function ConfigureBuffExpiry(slot, settings, icon, title)
+    local formatter = C_StringUtil.CreateNumericRuleFormatter()
+    local refresh = string.format(L["ReminderRefreshBuff"], title):gsub("%%", "%%%%")
+    if settings.showIcon then refresh = ("|T%d:28:28|t  "):format(icon) .. refresh end
+    if settings.showTime then refresh = refresh .. "  |cffffe09e" .. L["ReminderTimeLeft"]:format("%.0fs") .. "|r" end
+    local limit = settings.warningSeconds
+    formatter:SetBreakpoints({
+        { threshold = 0, format = limit > 0 and refresh or "" },
+        { threshold = limit + 0.001, format = "" },
+    })
+    slot.button:SetDurationText(slot.label, { textFormatter = formatter })
+end
+
 local function ConfigureNativeBuffWarning(native, kind, watch, settings)
     if native.watch ~= watch then
-        local ownIDs = GetNativeBuffFilters(watch)
+        local ownIDs, families = GetNativeBuffFilters(watch)
         native.presence:SetAuraGroupCandidateFilters("own", { includeSpellIDs = ownIDs })
         if native.tracked then native.tracked:SetAuraGroupCandidateFilters("tracked", { includeSpellIDs = ownIDs }) end
-        if native.expiring then native.expiring:SetAuraSlotCandidateFilters("expiring", { includeSpellIDs = ownIDs }) end
+        if native.sealExpirations then
+            for seal in pairs(native.sealExpirations) do
+                native.expiring:SetAuraSlotCandidateFilters(seal, { includeSpellIDs = families[seal] })
+            end
+        elseif native.expiring then
+            native.expiring:SetAuraSlotCandidateFilters("expiring", { includeSpellIDs = ownIDs })
+        end
     end
     local icon = watch.icon or 134400
     local missing = kind == "AWARENESS" and L["ReminderApplyAwareness"] or MissingBuffMessage(kind, watch.selection, watch.title)
@@ -1734,17 +1934,13 @@ local function ConfigureNativeBuffWarning(native, kind, watch, settings)
     if native.general then
         RenderReminder(native.general, settings.showIcon, icon, MissingBuffMessage(kind, "ANY", watch.title), "", true)
     end
-    if native.expiring then
-        local formatter = C_StringUtil.CreateNumericRuleFormatter()
-        local refresh = string.format(L["ReminderRefreshBuff"], watch.title):gsub("%%", "%%%%")
-        if settings.showIcon then refresh = ("|T%d:28:28|t  "):format(icon) .. refresh end
-        if settings.showTime then refresh = refresh .. "  |cffffe09e" .. L["ReminderTimeLeft"]:format("%.0fs") .. "|r" end
-        local limit = settings.warningSeconds
-        formatter:SetBreakpoints({
-            { threshold = 0, format = limit > 0 and refresh or "" },
-            { threshold = limit + 0.001, format = "" },
-        })
-        native.expiring.button:SetDurationText(native.expiring.label, { textFormatter = formatter })
+    if native.sealExpirations then
+        for seal, slot in pairs(native.sealExpirations) do
+            local sealIcon = read(C_Spell.GetSpellTexture, iST.SEAL_SPELL_IDS[seal]) or 134400
+            ConfigureBuffExpiry(slot, settings, sealIcon, iST:GetSealDisplayName(seal))
+        end
+    elseif native.expiring then
+        ConfigureBuffExpiry(native.expiring, settings, icon, watch.title)
     end
     if native.stacks then
         local formatter = C_StringUtil.CreateNumericRuleFormatter()
@@ -1823,7 +2019,8 @@ function iST:UpdateReminders()
     local now, state = GetTime(), self.State
     local fury, hammer = iSTSettings.reminders.FURY, iSTSettings.reminders.HAMMER
     local retryTalentTree = state.ReminderTalentTree == nil
-        and ((fury.enabled and fury.protOnly) or (hammer.enabled and hammer.retOnly))
+        and ((fury.enabled and fury.protOnly and not HiddenInBattleground(fury))
+            or (hammer.enabled and hammer.retOnly and not HiddenInBattleground(hammer)))
         and paladinRemindersEnabled()
         and read(InCombatLockdown) == false and read(UnitAffectingCombat, "player") == false
     if retryTalentTree and now >= nextTalentTreeRead then
@@ -1842,9 +2039,12 @@ function iST:UpdateReminders()
         return
     end
     local paladinVisible = paladinRemindersEnabled()
-    local genericVisible = iSTSettings.enabled and GetReminderInstanceType() ~= "pvp"
-    local awarenessEligible = genericVisible and iSTSettings.reminders.AWARENESS.enabled and CanShowAwarenessReminder()
-    local restedEligible = genericVisible and iSTSettings.reminders.WELL_RESTED.enabled and self:CanUseWellRestedReminder()
+    local awareness = iSTSettings.reminders.AWARENESS
+    local rested = iSTSettings.reminders.WELL_RESTED
+    local awarenessEligible = awareness.enabled and BuffReminderVisible("AWARENESS", awareness, paladinVisible)
+        and CanShowAwarenessReminder()
+    local restedEligible = rested.enabled and BuffReminderVisible("WELL_RESTED", rested, paladinVisible)
+        and self:CanUseWellRestedReminder()
     local dead = iSTSettings.enabled and read(UnitIsDeadOrGhost, "player") == true
     local ticking = retryTalentTree
     local onTaxi
@@ -1860,21 +2060,22 @@ function iST:UpdateReminders()
         self:DebugMsg(auraRestricted and "Reminder aura reads are restricted."
             or "Reminder aura reads are available.", 3)
     end
-    local furyActive = paladinVisible and furySpecAllowed(fury)
-    local furySpecPending = paladinVisible and fury.enabled and fury.protOnly and state.ReminderTalentTree == nil
+    local furyVisible = paladinVisible and not HiddenInBattleground(fury)
+    local furyActive = furyVisible and furySpecAllowed(fury)
+    local furySpecPending = furyVisible and fury.enabled and fury.protOnly and state.ReminderTalentTree == nil
     if furyActive then
         if now >= (state.FuryNextCheckAt or 0) then self:RefreshReminderFury() end
     elseif not furySpecPending and state.FuryNextCheckAt then
         resetFuryAuraState(state)
     end
-    SyncBuffWatches(paladinVisible, genericVisible, restedEligible)
+    SyncBuffWatches(paladinVisible, restedEligible)
     scanBuffReminders(now, inCombat, auraRestricted, awarenessEligible)
     for _, kind in ipairs(self.BuffReminderKinds) do
         local frame = self.ReminderFrames[kind]
         local settings = iSTSettings.reminders[kind]
         local awareness = kind == "AWARENESS"
         local generic = self.GenericReminderKinds[kind]
-        local visible = generic and genericVisible or not generic and paladinVisible
+        local visible = BuffReminderVisible(kind, settings, paladinVisible)
         if kind == "WELL_RESTED" then visible = restedEligible end
         if visible and settings.enabled and (not awareness or awarenessEligible)
             and (kind ~= "FURY" or furyActive) then ticking = true end
@@ -1993,7 +2194,7 @@ function iST:UpdateReminders()
                 message = L[label]:format(count, RESTED_STACK_TARGET)
             elseif mealTime then message = L[drinking and "ReminderDrinking" or "ReminderEating"]
             elseif active and not needsStacks then message = string.format(L["ReminderRefreshBuff"], title)
-            else message = MissingBuffMessage(kind, trackedPresent and "ANY" or settings.spell, title, stacks) end
+            else message = MissingBuffMessage(kind, trackedPresent and "ANY" or watch and watch.selection, title, stacks) end
             local timerText = preview and L["ReminderPreview"]
                 or activityTime and L["ReminderTimeLeft"]:format(remainingText(activityTime))
                 or kind ~= "WELL_RESTED" and settings.showTime and active and remaining
@@ -2045,6 +2246,9 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PVP_MATCH_ACTIVE" then
         if iST.State.ReminderMatchComplete then iST.State.ReminderSoundStages = nil end
         iST.State.ReminderMatchComplete = nil
+        local wasBattleground = reminderInstanceType == "pvp"
+        reminderInstanceType = nil
+        if not wasBattleground and GetReminderInstanceType() == "pvp" then iST:UpdateReminders() end
         return
     end
     if event == "BAG_UPDATE_DELAYED" then
@@ -2066,8 +2270,10 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_LOGIN" then
         lastSealCombatAt = GetTime()
         reminderInstanceType, awarenessItem, playerLevel = nil, nil, nil
+        if activeBlessingSpec then RefreshBlessingSpec() end
     elseif event == "PLAYER_ENTERING_WORLD" then
         nextBuffScan = 0
+        if activeBlessingSpec then RefreshBlessingSpec() end
         InvalidateAbilityRanks()
         for _, watch in pairs(buffWatches) do
             watch.auras, watch.known = {}, nil
@@ -2096,12 +2302,15 @@ events:SetScript("OnEvent", function(_, event, ...)
         -- Wait for the event burst to settle, then cache the next readable result.
         iST.State.ReminderTalentTree = nil
         nextTalentTreeRead = GetTime() + 0.3
+        if activeBlessingSpec and (event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED"
+            or event == "PLAYER_SPECIALIZATION_CHANGED") then RefreshBlessingSpec() end
         local hadTalentRead = activeAbilityTalents ~= nil
         InvalidateAbilityRanks()
-        if hadTalentRead and not abilityTalentRefreshPending then
-            abilityTalentRefreshPending = true
+        if (hadTalentRead or activeBlessingSpec) and not talentRefreshPending then
+            talentRefreshPending = true
             C_Timer.After(0.3, function()
-                abilityTalentRefreshPending = nil
+                talentRefreshPending = nil
+                if activeBlessingSpec then RefreshBlessingSpec() end
                 InvalidateAbilityRanks()
                 iST:UpdateReminders()
             end)
@@ -2111,7 +2320,8 @@ events:SetScript("OnEvent", function(_, event, ...)
         if event ~= "UNIT_AURA" and event ~= "UNIT_SPELLCAST_SUCCEEDED" then iST:UpdateReminders() end
         return
     end
-    local furyActive = furySpecAllowed(iSTSettings.reminders.FURY) and paladinRemindersEnabled()
+    local fury = iSTSettings.reminders.FURY
+    local furyActive = furySpecAllowed(fury) and paladinRemindersEnabled() and not HiddenInBattleground(fury)
     local furyFromEvent = false
     if event == "UNIT_AURA" then
         local unit, info = ...

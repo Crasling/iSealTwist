@@ -1837,7 +1837,7 @@ function iST:CreateOptionsPanel()
             remaining:SetShown(iSTSettings.showSwingRemaining)
             latency:SetShown(showBar and iSTSettings.showLatency)
             sealName:SetText(iST:GetSealDisplayName(source))
-            sealName:SetFont(fontPath, iSTSettings.sealTextSize or 10, "OUTLINE")
+            sealName:SetFont(iST:GetSealLabelFontPath(fontPath), iSTSettings.sealTextSize or 10, "OUTLINE")
             sealName:SetShown(showBar and iSTSettings.showSealName)
             sealRing:SetSize(iconSize + 8, iconSize + 8)
             sealIcon:SetSize(iconSize, iconSize)
@@ -3389,6 +3389,7 @@ function iST:CreateOptionsPanel()
         AddSharedCheckbox("showIcon", "ReminderShowIcon", genericKinds)
         AddSharedCheckbox("showTime", "ReminderShowTime", genericKinds, L["GenericReminderShowTimeDesc"], SharedTimeBlocked)
         AddSharedCheckbox("hideInCombat", "ReminderHideInCombat", genericKinds)
+        AddSharedCheckbox("hideInBattlegrounds", "ReminderHideInBattlegrounds", genericKinds)
         for _, option in ipairs(visibilityOptions) do AddSharedCheckbox(option[1], option[2], genericKinds) end
         genericY = genericY - 12
 
@@ -3466,6 +3467,20 @@ function iST:CreateOptionsPanel()
                     end,
                     nil, nil, L["AbilityDisplayStyleDesc"])
                 DependsOn(style, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
+                local cooldown
+                cooldown, y = CreateSettingsDropdown(remindersContent, L["AbilityDisplayCooldown"], y, 250,
+                    function() return {
+                        { value = "HIDE", text = L["AbilityDisplayCooldownHide"] },
+                        { value = "TIMER", text = L["AbilityDisplayCooldownTimer"] },
+                        { value = "GRAY_TIMER", text = L["AbilityDisplayCooldownGrayTimer"] },
+                        { value = "GRAY", text = L["AbilityDisplayCooldownGray"] },
+                    } end,
+                    function() return CurrentSettings().cooldownMode end,
+                    function(value)
+                        if not CombatLocked() then set("cooldownMode", value) end
+                    end,
+                    nil, nil, L["AbilityDisplayCooldownDesc"])
+                DependsOn(cooldown, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
                 if ability.maxCharges then
                     local arcs
                     local function ArcSideBlocked(inCombat)
@@ -3535,6 +3550,19 @@ function iST:CreateOptionsPanel()
                     function() return CurrentSettings().spell end, function(value) set("spell", value) end)
                 DependsOn(spellDropdown, ReminderBlocked)
             end
+            if kind == "BLESSING" then
+                local secondaryDropdown
+                secondaryDropdown, y = CreateSettingsDropdown(remindersContent, L["ReminderChooseSecondaryBlessing"], y, 300,
+                    function()
+                        local options = iST:GetReminderSpellOptions(reminderKind)
+                        table.insert(options, 1, { value = "PRIMARY", text = L["ReminderUsePrimaryBlessing"] })
+                        return options
+                    end,
+                    function() return CurrentSettings().secondarySpell end,
+                    function(value) set("secondarySpell", value) end,
+                    nil, nil, L["ReminderChooseSecondaryBlessingDesc"])
+                DependsOn(secondaryDropdown, ReminderBlocked)
+            end
             if timed then
                 y = y - 6
                 local thresholdSlider
@@ -3546,6 +3574,12 @@ function iST:CreateOptionsPanel()
             end
             if not generic then
                 _, y = CreateSectionHeader(remindersContent, L["SectionReminderVisibility"], y)
+                local battlegroundCheckbox
+                battlegroundCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderHideInBattlegrounds"],
+                    L["ReminderHideInBattlegroundsDesc"], y,
+                    function() return CurrentSettings().hideInBattlegrounds end,
+                    function(value) set("hideInBattlegrounds", value) end)
+                DependsOn(battlegroundCheckbox, ReminderBlocked)
                 if kind == "FURY" then
                     local protCheckbox
                     protCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderProtOnly"], L["ReminderProtOnlyDesc"], y,
@@ -3567,6 +3601,12 @@ function iST:CreateOptionsPanel()
                     DependsOn(combatCheckbox, ReminderBlocked)
                 end
                 if kind == "HAMMER" then
+                    local blizzardCheckbox
+                    blizzardCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderHideBlizzardHammerAlert"],
+                        L["ReminderHideBlizzardHammerAlertDesc"], y,
+                        function() return CurrentSettings().hideBlizzardAlert end,
+                        function(value) set("hideBlizzardAlert", value) end)
+                    DependsOn(blizzardCheckbox, ReminderBlocked)
                     local retCheckbox
                     retCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderRetOnly"], L["ReminderRetOnlyDesc"], y,
                         function() return CurrentSettings().retOnly end, function(value) set("retOnly", value) end)
