@@ -962,8 +962,26 @@ function iST:UpdateNameplateEchoDisplay()
     pcall(frame.Show, frame)
 end
 
+local centerCueLabels = {
+    ["Switch now"] = "WrathSwitchNow",
+    ["Unleash!"] = "WrathUnleash",
+    ["Echoes ready"] = "WrathEchoesReady",
+    ["Attack now"] = "WrathAttackNow",
+    ["Unleash now"] = "WrathUnleashNow",
+    ["Strike now"] = "WrathStrikeNow",
+}
+
+function iST:GetCenterCueText(phrase)
+    local key = centerCueLabels[phrase]
+    return key and L[key] or phrase
+end
+
 local function CenterSwitchPhrase()
-    return iSTSettings.centerSwitchText or "Switch now"
+    return iST:GetCenterCueText(iSTSettings.centerSwitchText or "Switch now")
+end
+
+local function CenterAttackPhrase()
+    return iST:GetCenterCueText(iSTSettings.centerAttackText or "Attack now")
 end
 
 local function CenterMessageFormatter(message, target)
@@ -1212,7 +1230,7 @@ function iST:UpdateCenterSwitchText(forceCreate)
                                 and iSTSettings.centerAttackColor or iSTSettings.centerSwitchColor
                             message:SetTextColor(messageColor.r, messageColor.g, messageColor.b,
                                 messageColor.a or 1)
-                            local text = phaseName == "attack" and (iSTSettings.centerAttackText or L["WrathAttackNow"])
+                            local text = phaseName == "attack" and CenterAttackPhrase()
                                 or CenterSwitchPhrase()
                             local target = self:GetTwistStackTarget(slotInfo.seal)
                             button:SetApplicationCount(message,
@@ -1266,7 +1284,7 @@ function iST:UpdateCenterSwitchText(forceCreate)
         if updated then frame.filterKey = filterKey end
     end
     local phrase = CenterSwitchPhrase()
-    local attackPhrase = iSTSettings.centerAttackText or L["WrathAttackNow"]
+    local attackPhrase = CenterAttackPhrase()
     for _, row in ipairs(frame.rows) do
         local message = row.phase == "switch" and phrase or attackPhrase
         local target = self:GetTwistStackTarget(row.seal)

@@ -1,6 +1,7 @@
 -- Shareable setup codes and account-wide saved profiles. Codes contain data only;
 -- they are never evaluated as Lua.
 local _, iST = ...
+local L = iST.L
 
 local PREFIX = "iST1"
 local MAX_CODE_LENGTH = 32000
@@ -105,17 +106,17 @@ local function ValidValue(path, value, kind)
 end
 
 local function CleanSnapshot(data, requireValues)
-    if type(data) ~= "table" then return nil, "Invalid settings data." end
+    if type(data) ~= "table" then return nil, L["ProfileInvalidSettings"] end
     local schema, clean = Schema(), {}
     for path, spec in pairs(schema) do
         local value = GetPath(data, path)
         if value == nil and not spec.optional then
-            if requireValues then return nil, "Missing setting: " .. path end
+            if requireValues then return nil, L["ProfileMissingSetting"]:format(path) end
             value = spec.default
         end
         if value ~= nil then
             if not ValidValue(path, value, spec.kind) then
-                return nil, "Invalid setting: " .. path
+                return nil, L["ProfileInvalidSetting"]:format(path)
             end
             SetPath(clean, path, value)
         end
@@ -126,18 +127,18 @@ local function CleanSnapshot(data, requireValues)
     for key in pairs(POSITION_TEMPLATES) do
         local point = clean[key]
         if point and (type(point[1]) ~= "number" or type(point[2]) ~= "number") then
-            return nil, "Invalid position: " .. key
+            return nil, L["ProfileInvalidPosition"]:format(key)
         end
     end
     for _, key in ipairs({ "barPoint", "centerSwitchPoint" }) do
         local point = clean[key]
         if not ANCHORS[point[1]] or not ANCHORS[point[3]] then
-            return nil, "Invalid position: " .. key
+            return nil, L["ProfileInvalidPosition"]:format(key)
         end
     end
     for kind, reminder in pairs(clean.reminders) do
         if not ANCHORS[reminder.point[1]] or not ANCHORS[reminder.point[2]] then
-            return nil, "Invalid reminder position: " .. kind
+            return nil, L["ProfileInvalidReminderPosition"]:format(kind)
         end
     end
     -- Accept older share codes with narrower bars, then use the current range.
@@ -145,7 +146,7 @@ local function CleanSnapshot(data, requireValues)
     if not iST.SEAL_SPELL_IDS[clean.twistFromSeal]
         or not iST.SEAL_SPELL_IDS[clean.twistIntoSeal]
         or clean.twistFromSeal == clean.twistIntoSeal then
-        return nil, "Invalid Seal pair."
+        return nil, L["ProfileInvalidSealPair"]
     end
     return clean
 end
@@ -192,20 +193,20 @@ local function ImportError(code, message)
 end
 
 local function Decode(code)
-    if type(code) ~= "string" then return nil, ImportError(1, "Paste an iST settings code.") end
+    if type(code) ~= "string" then return nil, ImportError(1, L["ProfileImportMissingCode"]) end
     code = code:gsub("%s+", "")
-    if code == "" then return nil, ImportError(1, "Paste an iST settings code.") end
-    if #code > MAX_CODE_LENGTH then return nil, ImportError(2, "Settings code is too long.") end
+    if code == "" then return nil, ImportError(1, L["ProfileImportMissingCode"]) end
+    if #code > MAX_CODE_LENGTH then return nil, ImportError(2, L["ProfileImportCodeTooLong"]) end
     local countText, checksumText, body = code:match("^" .. PREFIX .. ":(%d+):(%d+);(.+)$")
     local count = tonumber(countText)
     if not count or count < 1 or Checksum(body) ~= tonumber(checksumText) then
-        return nil, ImportError(3, "Invalid or incomplete iST settings code.")
+        return nil, ImportError(3, L["ProfileImportInvalidCode"])
     end
     local schema, maxFields = Schema()
     for path in pairs(RETIRED_FIELDS) do
         if not schema[path] then maxFields = maxFields + 1 end
     end
-    if count > maxFields then return nil, ImportError(3, "Invalid or incomplete iST settings code.") end
+    if count > maxFields then return nil, ImportError(3, L["ProfileImportInvalidCode"]) end
     local values, seen, found = {}, {}, 0
     for field in body:gmatch("[^;]+") do
         local encodedPath, kind, encodedValue = field:match("^([^=]+)=([bns]):(.*)$")
@@ -213,23 +214,23 @@ local function Decode(code)
         local spec = path and schema[path]
         local fieldType = spec and spec.kind or RETIRED_FIELDS[path]
         if not fieldType or fieldType:sub(1, 1) ~= kind or seen[path] then
-            return nil, ImportError(4, "Unsupported or duplicate setting in code.")
+            return nil, ImportError(4, L["ProfileImportUnsupportedSetting"])
         end
         local value
         if kind == "b" then
             if encodedValue ~= "0" and encodedValue ~= "1" then
-                return nil, ImportError(5, "Invalid setting: " .. path)
+                return nil, ImportError(5, L["ProfileInvalidSetting"]:format(path))
             end
             value = encodedValue == "1"
         elseif kind == "n" then value = tonumber(encodedValue)
         else value = Unescape(encodedValue) end
         if not ValidValue(path, value, fieldType) then
-            return nil, ImportError(5, "Invalid setting: " .. path)
+            return nil, ImportError(5, L["ProfileInvalidSetting"]:format(path))
         end
         if spec then SetPath(values, path, value) end
         seen[path], found = true, found + 1
     end
-    if found ~= count then return nil, ImportError(6, "Incomplete iST settings code.") end
+    if found ~= count then return nil, ImportError(6, L["ProfileImportIncompleteCode"]) end
     local snapshot, err = CleanSnapshot(values, false)
     if not snapshot then return nil, ImportError(5, err) end
     return snapshot
@@ -426,34 +427,33 @@ function iST:GetSavedProfileNames(includePrevious)
 end
 
 local function NewProfileName(name, profiles, oldName)
-    if type(name) ~= "string" then return nil, "Enter a profile name." end
+    if type(name) ~= "string" then return nil, L["ProfileEnterName"] end
     name = name:match("^%s*(.-)%s*$")
     if name == "" or #name > 32 or name:find("[%c]") then
-        return nil, "Use a name of 1-32 characters."
+        return nil, L["ProfileNameLength"]
     end
     if name:lower() == MAIN_NAME:lower() or name:lower() == PREVIOUS_NAME:lower() then
-        return nil, "This profile name is reserved."
+        return nil, L["ProfileNameReserved"]
     end
     for existing in pairs(profiles) do
         if existing ~= oldName and type(existing) == "string" and existing:lower() == name:lower() then
-            return nil, "A profile with that name already exists."
+            return nil, L["ProfileNameDuplicate"]
         end
     end
     return name
 end
 
 function iST:RenameProfile(oldName, newName)
-    if InCombatLockdown and InCombatLockdown() then return false, "Leave combat before renaming profiles." end
-    if oldName == MAIN_NAME or oldName == PREVIOUS_NAME then
-        return false, "Main and Previous setup cannot be renamed."
-    end
+    if InCombatLockdown and InCombatLockdown() then return false, L["SettingsLeaveCombat"] end
+    if oldName == MAIN_NAME then return false, L["SettingsMainProfileRename"] end
+    if oldName == PREVIOUS_NAME then return false, L["SettingsPreviousProfileRename"] end
     local profiles = ProfileStore()
     if type(oldName) ~= "string" or type(profiles[oldName]) ~= "table" then
-        return false, "Select a saved profile."
+        return false, L["SettingsSelectProfile"]
     end
     local validName, nameError = NewProfileName(newName, profiles, oldName)
     if not validName then return false, nameError end
-    if validName == oldName then return false, "Choose a different name." end
+    if validName == oldName then return false, L["ProfileChooseDifferentName"] end
 
     local snapshot = profiles[oldName]
     if self:GetActiveProfileName() == oldName then
@@ -503,11 +503,11 @@ function iST:SaveActiveProfile()
 end
 
 function iST:SaveProfile(name)
-    if InCombatLockdown and InCombatLockdown() then return false, "Leave combat before changing profiles." end
+    if InCombatLockdown and InCombatLockdown() then return false, L["SettingsLeaveCombat"] end
     local profiles = ProfileStore()
     local validName, nameError = NewProfileName(name, profiles)
     if not validName then return false, nameError end
-    if #self:GetSavedProfileNames() - 1 >= MAX_PROFILES then return false, "Profile limit reached." end
+    if #self:GetSavedProfileNames() - 1 >= MAX_PROFILES then return false, L["ProfileLimitReached"] end
     local snapshot, err = CleanSnapshot(iSTSettings, false)
     if not snapshot then return false, err end
     local saved, saveError = self:SaveActiveProfile()
@@ -522,12 +522,12 @@ function iST:SaveProfile(name)
 end
 
 function iST:DeleteProfile(name)
-    if InCombatLockdown and InCombatLockdown() then return false, "Leave combat before changing profiles." end
+    if InCombatLockdown and InCombatLockdown() then return false, L["SettingsLeaveCombat"] end
     local profiles = ProfileStore()
-    if name == MAIN_NAME then return false, "Main cannot be deleted." end
+    if name == MAIN_NAME then return false, L["SettingsMainProfileDelete"] end
     if name == PREVIOUS_NAME then return false, self.L["SettingsPreviousProfileDelete"] end
-    if name == self:GetActiveProfileName() then return false, "Switch profiles before deleting the active one." end
-    if type(name) ~= "string" or not profiles[name] then return false, "Select a saved profile." end
+    if name == self:GetActiveProfileName() then return false, L["SettingsActiveProfileDelete"] end
+    if type(name) ~= "string" or not profiles[name] then return false, L["SettingsSelectProfile"] end
     profiles[name] = nil
     local renames = iSTAccountSettings.profileRenames
     if type(renames) == "table" then
@@ -539,7 +539,7 @@ function iST:DeleteProfile(name)
 end
 
 function iST:ApplyProfile(snapshot, targetName, restorePrevious)
-    if InCombatLockdown and InCombatLockdown() then return false, "Leave combat before changing settings." end
+    if InCombatLockdown and InCombatLockdown() then return false, L["SettingsLeaveCombat"] end
     local clean, err = CleanSnapshot(snapshot, false)
     if not clean then return false, err end
     local previous, backupError = CleanSnapshot(iSTSettings, false)
@@ -556,12 +556,12 @@ end
 function iST:LoadProfile(name)
     if name == PREVIOUS_NAME then
         local snapshot, previousName = PreviousSetup()
-        if not snapshot then return false, "There is no previous setup to restore." end
+        if not snapshot then return false, L["ProfileNoPreviousSetup"] end
         return self:ApplyProfile(snapshot, previousName, true)
     end
-    if name == self:GetActiveProfileName() then return false, "This profile is already active." end
+    if name == self:GetActiveProfileName() then return false, L["ProfileAlreadyActive"] end
     local profile = name == MAIN_NAME and iSTSettings.mainProfile or ProfileStore()[name]
-    if type(profile) ~= "table" then return false, "Select a saved profile." end
+    if type(profile) ~= "table" then return false, L["SettingsSelectProfile"] end
     return self:ApplyProfile(profile, name)
 end
 
@@ -590,7 +590,7 @@ local function CreateProfileFromSnapshot(self, snapshot, name)
     local validName, err = NewProfileName(name, profiles)
     if not validName then return false, err, 8 end
     if #self:GetSavedProfileNames() - 1 >= MAX_PROFILES then
-        return false, "Profile limit reached.", 9
+        return false, L["ProfileLimitReached"], 9
     end
     local applied, applyError = self:ApplyProfile(snapshot, validName)
     if not applied then return false, applyError, 10 end
@@ -602,12 +602,12 @@ local function CreateProfileFromSnapshot(self, snapshot, name)
 end
 
 function iST:ApplyStarterProfile(key)
-    if InCombatLockdown and InCombatLockdown() then return false, "Leave combat before changing profiles." end
+    if InCombatLockdown and InCombatLockdown() then return false, L["SettingsLeaveCombat"] end
     local starter
     for _, option in ipairs(self.StarterProfiles) do
         if option.key == key then starter = option; break end
     end
-    if not starter then return false, "Select a display preset." end
+    if not starter then return false, L["ProfileSelectPreset"] end
     local snapshot, err = CleanSnapshot(iSTSettings, false)
     if not snapshot then return false, err end
     for setting, value in pairs(starter.settings) do snapshot[setting] = value end
@@ -632,12 +632,12 @@ function iST:ApplyStarterProfile(key)
             return CreateProfileFromSnapshot(self, snapshot, name)
         end
     end
-    return false, "No available name for this preset."
+    return false, L["ProfilePresetNameUnavailable"]
 end
 
 function iST:ImportSettings(code, requestedName)
     if InCombatLockdown and InCombatLockdown() then
-        return false, ImportError(7, "Leave combat before importing settings.")
+        return false, ImportError(7, L["ProfileImportCombatBlocked"])
     end
     local snapshot, err = Decode(code)
     if not snapshot then return false, err end

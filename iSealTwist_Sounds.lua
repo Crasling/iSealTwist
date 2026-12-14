@@ -3,22 +3,22 @@ local _, iST = ...
 -- Bundled cues always work without a separate media addon. Keep the old
 -- SoundKit keys so existing saved sound choices still play.
 iST.SoundChoices = {
-    MAP_PING = { label = "Map ping", fallback = 3175 },
-    AUCTION_WINDOW_OPEN = { label = "Bell", fallback = 5274 },
-    IG_MAINMENU_OPTION_CHECKBOX_ON = { label = "Click", fallback = 856 },
-    IG_QUEST_LOG_ABANDON_QUEST = { label = "Short warning", fallback = 846 },
-    ["FILE:Soft Chime"] = { label = "Soft Chime", file = "SoftChime.ogg" },
-    ["FILE:Bright Chime"] = { label = "Bright Chime", file = "BrightChime.ogg" },
-    ["FILE:Silver Bell"] = { label = "Silver Bell", file = "SilverBell.ogg" },
-    ["FILE:Double Bell"] = { label = "Double Bell", file = "DoubleBell.ogg" },
-    ["FILE:Rising Ping"] = { label = "Rising Ping", file = "RisingPing.ogg" },
-    ["FILE:Falling Ping"] = { label = "Falling Ping", file = "FallingPing.ogg" },
-    ["FILE:Warm Pulse"] = { label = "Warm Pulse", file = "WarmPulse.ogg" },
-    ["FILE:Sharp Pulse"] = { label = "Sharp Pulse", file = "SharpPulse.ogg" },
-    ["FILE:Echo Spark"] = { label = "Echo Spark", file = "EchoSpark.ogg" },
-    ["FILE:Alert Tick"] = { label = "Alert Tick", file = "AlertTick.ogg" },
-    ["FILE:Short Sweep"] = { label = "Short Sweep", file = "ShortSweep.ogg" },
-    ["FILE:Triad"] = { label = "Triad", file = "Triad.ogg" },
+    MAP_PING = { label = "SoundMapPing", fallback = 3175 },
+    AUCTION_WINDOW_OPEN = { label = "SoundBell", fallback = 5274 },
+    IG_MAINMENU_OPTION_CHECKBOX_ON = { label = "SoundClick", fallback = 856 },
+    IG_QUEST_LOG_ABANDON_QUEST = { label = "SoundShortWarning", fallback = 846 },
+    ["FILE:Soft Chime"] = { label = "SoundSoftChime", file = "SoftChime.ogg" },
+    ["FILE:Bright Chime"] = { label = "SoundBrightChime", file = "BrightChime.ogg" },
+    ["FILE:Silver Bell"] = { label = "SoundSilverBell", file = "SilverBell.ogg" },
+    ["FILE:Double Bell"] = { label = "SoundDoubleBell", file = "DoubleBell.ogg" },
+    ["FILE:Rising Ping"] = { label = "SoundRisingPing", file = "RisingPing.ogg" },
+    ["FILE:Falling Ping"] = { label = "SoundFallingPing", file = "FallingPing.ogg" },
+    ["FILE:Warm Pulse"] = { label = "SoundWarmPulse", file = "WarmPulse.ogg" },
+    ["FILE:Sharp Pulse"] = { label = "SoundSharpPulse", file = "SharpPulse.ogg" },
+    ["FILE:Echo Spark"] = { label = "SoundEchoSpark", file = "EchoSpark.ogg" },
+    ["FILE:Alert Tick"] = { label = "SoundAlertTick", file = "AlertTick.ogg" },
+    ["FILE:Short Sweep"] = { label = "SoundShortSweep", file = "ShortSweep.ogg" },
+    ["FILE:Triad"] = { label = "SoundTriad", file = "Triad.ogg" },
 }
 iST.SoundChoiceOrder = {
     "FILE:Soft Chime", "FILE:Bright Chime", "FILE:Silver Bell", "FILE:Double Bell",
@@ -43,7 +43,7 @@ function iST:GetSoundOptions(selected)
     for _, key in ipairs(self.SoundChoiceOrder) do
         local sound = self.SoundChoices[key]
         choices[#choices + 1] = { value = key,
-            text = (sound.file and "iSealTwist: " or "WoW: ") .. sound.label }
+            text = (sound.file and "iSealTwist: " or "WoW: ") .. self.L[sound.label] }
         found[key] = true
     end
     local media = SharedSounds()
@@ -71,7 +71,7 @@ function iST:GetSoundOptions(selected)
     end
     if type(selected) == "string" and selected:sub(1, 4) == "LSM:" and not found[selected] then
         choices[#choices + 1] = { value = selected,
-            text = "SharedMedia: " .. selected:sub(5) .. " (unavailable)" }
+            text = self.L["SoundSharedUnavailable"]:format(selected:sub(5)) }
     end
     return choices
 end

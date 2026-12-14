@@ -1,17 +1,6 @@
 local _, iST = ...
 -- Hit capture stays idle until the player starts it with /ist hitdebug.
-local L = setmetatable({
-    HitDebugHelp = "Hit debug: start [10-180 seconds], stop, mark <note>, status, show, clear. Start before combat; default capture is 60 seconds.",
-    HitDebugStarted = "Hit capture started for %d seconds. Use /ist hitdebug mark <note> for misses or buff counts you see.",
-    HitDebugStopped = "Hit capture stopped. Use /ist hitdebug show to copy the report.",
-    HitDebugNotRunning = "Start a capture with /ist hitdebug start first.",
-    HitDebugMarked = "Marker added to the hit capture.",
-    HitDebugStatus = "Hit capture: %s; %d stored rows.",
-    HitDebugCleared = "Saved hit capture cleared.",
-    HitDebugNoReport = "No hit capture saved. Use /ist hitdebug start before attacking.",
-    HitDebugTitle = "iST Hit Debug",
-    HitDebugCopyHint = "Text is selected: press Ctrl+C to copy. Escape closes this window.",
-}, { __index = iST.L })
+local L = iST.L
 local HitDebug = {}
 iST.HitDebug = HitDebug
 
@@ -311,21 +300,18 @@ function HitDebug:ShowReport()
         window:RegisterForDrag("LeftButton")
         window:SetScript("OnDragStart", function(self) self:StartMoving() end)
         window:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-        window:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12 })
-        window:SetBackdropColor(0.025, 0.022, 0.018, 0.99)
-        window:SetBackdropBorderColor(1, 0.59, 0.09, 1)
-        local title = window:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-        title:SetPoint("TOPLEFT", 18, -15)
+        iST.StyleSettingsSurface(window)
+        local header = iST.CreateSettingsHeader(window, 36)
+        local title = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+        title:SetPoint("LEFT", 17, 0)
         title:SetText(L["HitDebugTitle"])
         local hint = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         hint:SetPoint("TOPLEFT", 18, -40)
         hint:SetText(L["HitDebugCopyHint"])
-        local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
-        close:SetPoint("TOPRIGHT", -5, -5)
-        close:SetScript("OnClick", function() window:Hide() end)
         local scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
         scroll:SetPoint("TOPLEFT", 18, -64)
         scroll:SetPoint("BOTTOMRIGHT", -34, 18)
+        iST.StyleSettingsScroll(scroll)
         local edit = CreateFrame("EditBox", nil, scroll)
         edit:SetMultiLine(true)
         edit:SetAutoFocus(false)
@@ -360,7 +346,8 @@ function iST:HandleHitDebugCommand(message)
         notice(L["HitDebugMarked"])
     elseif command == "status" then
         local saved = capture or iSTSettings.hitDebugCapture
-        notice(string.format(L["HitDebugStatus"], active and "recording" or "stopped", saved and saved.count or 0))
+        local state = L[active and "HitDebugRecording" or "HitDebugIdle"]
+        notice(L["HitDebugStatus"]:format(state, saved and saved.count or 0))
     elseif command == "clear" then
         HitDebug:Stop("cleared", true)
         iSTSettings.hitDebugCapture, capture = nil, nil

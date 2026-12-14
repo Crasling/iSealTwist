@@ -2,6 +2,13 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.11.1 - Interface & Buff Reminders
+--------------------------------------------------------------------------------
+[IMPROVED] Settings and popups share a cleaner layout, including the minimap Seal Pair panel and profile import and export.
+[ADDED] iSealTwist prints its version in chat when it loads.
+[ADDED] French translations by Mr_Ghoosty and localized Seal names in both Seal Pair panels.
+[FIXED] Your tracked Blessing or Aura clears its reminder when you apply it, even if another Paladin has already buffed you.
+
 v0.10.6 - Ability Cooldowns & Reminders
 --------------------------------------------------------------------------------
 [ADDED] Ability icons show a cooldown sweep. Choose countdown numbers, gray styling, or hide the display during cooldown.

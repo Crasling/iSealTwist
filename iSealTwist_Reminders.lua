@@ -592,7 +592,7 @@ local function SyncBuffWatches(paladinVisible, restedEligible)
     end
 end
 
-local function ObserveBuffAura(aura, seen, instanceID)
+local function ObserveBuffAura(aura, seen, instanceID, ownKind, ownFamily)
     if secret(aura) or type(aura) ~= "table" then return false end
     local name = read(function() return aura.name end)
     local id = read(function() return aura.spellId end)
@@ -602,9 +602,10 @@ local function ObserveBuffAura(aura, seen, instanceID)
 
     for kind, watch in pairs(buffWatches) do
         local previous = instanceID and watch.auras[instanceID]
-        local family = watch.ids[id] or watch.names[name] or (not identified and previous and previous.family)
+        local ownMatch = kind == ownKind and ownFamily
+        local family = ownMatch or watch.ids[id] or watch.names[name] or (not identified and previous and previous.family)
         if family then
-            local selfCast = watch.anyCaster or IsSelfCast(aura, instanceID, previous and previous.selfCast)
+            local selfCast = watch.anyCaster or ownMatch and true or IsSelfCast(aura, instanceID, previous and previous.selfCast)
             local fallbackKey = family .. ":" .. tostring(selfCast)
             local key = instanceID or fallbackKey
             previous = previous or watch.auras[fallbackKey]
@@ -642,30 +643,64 @@ local function ObserveBuffAura(aura, seen, instanceID)
     return identified
 end
 
+local paladinBuffKinds = { "BLESSING", "AURA" }
+local function ConfirmOwnSelectedBuffs(seen)
+    local lookup = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
+    if type(lookup) ~= "function" then return end
+    for _, kind in ipairs(paladinBuffKinds) do
+        local watch = buffWatches[kind]
+        if watch and watch.selection ~= "ANY" then
+            local confirmed
+            for key in pairs(seen[kind]) do
+                local aura = watch.auras[key]
+                if aura and aura.family == watch.selection and aura.selfCast then
+                    confirmed = true
+                    break
+                end
+            end
+            if not confirmed then
+                -- A player-only lookup can confirm the selected buff even when
+                -- its caster fields are missing from the general buff list.
+                for name, family in pairs(watch.names) do
+                    if family == watch.selection then
+                        local aura = queryAura(lookup, "player", name, OWN_BUFF_FILTER)
+                        if aura then
+                            ObserveBuffAura(aura, seen, nil, kind, family)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function scanBuffReminders(now, inCombat, auraRestricted, awarenessEligible)
     if not (awarenessEligible or buffWatches.BLESSING or buffWatches.AURA
         or buffWatches.WELL_FED or buffWatches.WELL_RESTED) or now < nextBuffScan then return end
     nextBuffScan = now + 1
     local seen = {}
     for kind in pairs(buffWatches) do seen[kind] = {} end
-    local identifiedAll, sawAura = true, false
+    local identifiedAll, sawAura, complete = true, false, false
     local lookup = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
     for index = 1, 255 do
         local aura, readable = queryAura(lookup, "player", index, "HELPFUL")
-        if not readable then return end
+        if not readable then break end
         if not aura then
             -- A restricted combat scan can end without exposing any buffs.
-            if not identifiedAll or auraRestricted or (inCombat and not sawAura) then return end
-            for kind, watch in pairs(buffWatches) do
-                watch.known = true
-                for key in pairs(watch.auras) do
-                    if not seen[kind][key] then watch.auras[key] = nil end
-                end
-            end
-            return
+            complete = identifiedAll and not auraRestricted and (not inCombat or sawAura)
+            break
         end
         sawAura = true
         if not ObserveBuffAura(aura, seen) then identifiedAll = false end
+    end
+    if not auraRestricted then ConfirmOwnSelectedBuffs(seen) end
+    if not complete then return end
+    for kind, watch in pairs(buffWatches) do
+        watch.known = true
+        for key in pairs(watch.auras) do
+            if not seen[kind][key] then watch.auras[key] = nil end
+        end
     end
 end
 
@@ -1855,15 +1890,17 @@ end
 local function CreateNativeBuffWarning(root, kind, watch)
     local ownIDs, families = GetNativeBuffFilters(watch)
     local native = { root = root, presence = CreateBuffContainer(root), watch = watch }
-    -- Each covered family adds one span. A matching self-cast contributes
-    -- the entire threshold, so either condition closes the missing text clip.
     local filter = watch.anyCaster and "HELPFUL" or OWN_BUFF_FILTER
     local checkCoverage = not watch.anyCaster and not watch.selfOnly
-    AddBuffPresenceGroup(native.presence, "own", filter, ownIDs, watch.familyCount * AURA_WARNING_SPAN)
+    AddBuffPresenceGroup(native.presence, "own", filter, ownIDs)
+    local missingClip = CreateBuffAbsenceClip(root, native.presence, 1)
     if checkCoverage then
-        for family, ids in pairs(families) do AddBuffPresenceGroup(native.presence, family, "HELPFUL", ids) end
+        -- Handle your chosen buff separately so other casters' buffs never
+        -- compete with the self-cast check in the native container.
+        native.coverage = CreateBuffContainer(root)
+        for family, ids in pairs(families) do AddBuffPresenceGroup(native.coverage, family, "HELPFUL", ids) end
+        missingClip = CreateBuffAbsenceClip(root, native.coverage, watch.familyCount, missingClip)
     end
-    local missingClip = CreateBuffAbsenceClip(root, native.presence, watch.familyCount)
     if not checkCoverage then
         native.missing = CreateBuffWarningRow(root, missingClip)
     else
@@ -1961,6 +1998,7 @@ end
 
 local function EnableNativeBuffWarning(native, enabled)
     native.presence:SetEnabled(enabled)
+    if native.coverage then native.coverage:SetEnabled(enabled) end
     if native.tracked then native.tracked:SetEnabled(enabled) end
     if native.ownAlternative then native.ownAlternative:SetEnabled(enabled) end
     if native.expiring then native.expiring:SetEnabled(enabled) end
@@ -2334,7 +2372,13 @@ events:SetScript("OnEvent", function(_, event, ...)
         local unit, _, spellID = ...
         if secret(unit) or unit ~= "player" or not number(spellID) then return end
         if spellID ~= FURY_SPELL then
-            if RecordMealCast(spellID) then iST:UpdateReminders() end
+            local blessing, aura = buffWatches.BLESSING, buffWatches.AURA
+            if (blessing and blessing.ids[spellID]) or (aura and aura.ids[spellID]) then
+                nextBuffScan = 0
+                iST:UpdateReminders()
+            elseif RecordMealCast(spellID) then
+                iST:UpdateReminders()
+            end
             return
         end
         if not furyActive then return end

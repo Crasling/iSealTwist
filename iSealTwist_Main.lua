@@ -2669,14 +2669,15 @@ function iST:RefreshTwistMacro()
     if NormalizeMacroBody(currentBody) ~= NormalizeMacroBody(desiredBody) or HasFixedTwistMacroIcon(macroIndex) then
         local ok, err = pcall(EditMacro, macroIndex, TWIST_MACRO_NAME, TWIST_MACRO_ICON, desiredBody)
         if not ok then
-            print(L["PrintPrefix"] .. Colors.Red .. "Failed to update macro " .. TWIST_MACRO_NAME .. ": " .. tostring(err) .. Colors.Reset)
+            print(L["PrintPrefix"] .. Colors.Red .. L["MacroUpdateFailed"]:format(TWIST_MACRO_NAME)
+                .. ": " .. tostring(err) .. Colors.Reset)
             return false
         end
 
         -- Read the body back; a successful call does not guarantee the edit stuck.
         local _, _, updatedBody = GetMacroInfo(macroIndex)
         if NormalizeMacroBody(updatedBody) ~= NormalizeMacroBody(desiredBody) or HasFixedTwistMacroIcon(macroIndex) then
-            print(L["PrintPrefix"] .. Colors.Red .. "Failed to update macro " .. TWIST_MACRO_NAME .. "." .. Colors.Reset)
+            print(L["PrintPrefix"] .. Colors.Red .. L["MacroUpdateFailed"]:format(TWIST_MACRO_NAME) .. "." .. Colors.Reset)
             return false
         end
         macroUpdated = true
@@ -2743,8 +2744,7 @@ function iST:CreateTwistMacro()
         if IsManagedTwistMacro(self, existingBody) then
             return self:RefreshTwistMacro()
         end
-        print(L["PrintPrefix"] .. Colors.Red .. "A macro named " .. TWIST_MACRO_NAME
-            .. " already exists and was not changed." .. Colors.Reset)
+        print(L["PrintPrefix"] .. Colors.Red .. L["MacroNameInUse"]:format(TWIST_MACRO_NAME) .. Colors.Reset)
         return false
     end
 
@@ -2760,7 +2760,7 @@ function iST:CreateTwistMacro()
 
     if numGlobal >= globalLimit then
         if numPerChar >= characterLimit then
-            print(L["PrintPrefix"] .. Colors.Red .. "No macro slots available for " .. TWIST_MACRO_NAME .. "." .. Colors.Reset)
+            print(L["PrintPrefix"] .. Colors.Red .. L["MacroSlotsFull"]:format(TWIST_MACRO_NAME) .. Colors.Reset)
             return false
         end
         perCharacter = true
@@ -2768,28 +2768,28 @@ function iST:CreateTwistMacro()
 
     local ok, result = pcall(CreateMacro, TWIST_MACRO_NAME, TWIST_MACRO_ICON, macroBody, perCharacter)
     if not ok then
-        print(L["PrintPrefix"] .. Colors.Red .. "Failed to create macro " .. TWIST_MACRO_NAME .. ": " .. tostring(result) .. Colors.Reset)
+        print(L["PrintPrefix"] .. Colors.Red .. L["MacroCreateFailed"]:format(TWIST_MACRO_NAME)
+            .. ": " .. tostring(result) .. Colors.Reset)
         return false
     end
 
     local createdIndex = type(result) == "number" and result or GetMacroIndexByName(TWIST_MACRO_NAME)
     if not createdIndex or createdIndex == 0 then
-        print(L["PrintPrefix"] .. Colors.Red .. "Failed to create macro " .. TWIST_MACRO_NAME .. "." .. Colors.Reset)
+        print(L["PrintPrefix"] .. Colors.Red .. L["MacroCreateFailed"]:format(TWIST_MACRO_NAME) .. "." .. Colors.Reset)
         return false
     end
 
     local _, _, createdBody = GetMacroInfo(createdIndex)
     if NormalizeMacroBody(createdBody) ~= NormalizeMacroBody(macroBody) then
-        print(L["PrintPrefix"] .. Colors.Red .. "The created macro could not be verified." .. Colors.Reset)
+        print(L["PrintPrefix"] .. Colors.Red .. L["MacroVerifyFailed"] .. Colors.Reset)
         return false
     end
 
     iSTSettings.macroCreated = true
     iSTSettings.generatedMacroBody = createdBody
     self.State.PendingMacroRefresh = false
-    local scope = perCharacter and "character macro" or "macro"
-    print(L["PrintPrefix"] .. Colors.Green .. "Created " .. scope .. ": "
-        .. Colors.Yellow .. TWIST_MACRO_NAME .. Colors.Reset)
+    local createdMessage = L[perCharacter and "CharacterMacroCreated" or "MacroCreated"]
+    print(L["PrintPrefix"] .. Colors.Green .. createdMessage:format(Colors.Yellow .. TWIST_MACRO_NAME) .. Colors.Reset)
     return true
 end
 
@@ -3268,6 +3268,9 @@ function iST:OnAddonLoaded()
 end
 
 function iST:OnPlayerLogin()
+    if self.State.Initialized then
+        self:PrintToChat(L["StartupMessage"]:format(Title, self.GameVersionName, Version))
+    end
     self:DebugMsg(L["DebugModeActive"], 3)
     -- Wait until login to build settings that use Blizzard's UI frames.
     if self.CreateOptionsPanel and self.State.Initialized then

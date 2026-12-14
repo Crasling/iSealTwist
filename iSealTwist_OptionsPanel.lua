@@ -72,17 +72,123 @@ local function OtherSealSelected(key, label)
     end
 end
 
+local function GetSealPairOptions()
+    local options = {}
+    for seal, spellID in pairs(iST.SEAL_SPELL_IDS) do
+        local texture = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spellID)
+        local icon = texture and ("|T" .. tostring(texture) .. ":16:16:0:0|t ") or ""
+        options[#options + 1] = { value = seal, text = icon .. iST:GetSealDisplayName(seal) }
+    end
+    table.sort(options, function(first, second) return first.value < second.value end)
+    return options
+end
+
 local PANEL_BACKDROP = {
     bgFile = "Interface\\BUTTONS\\WHITE8X8",
     edgeFile = "Interface\\BUTTONS\\WHITE8X8",
     edgeSize = 1,
 }
 
-local function StyleSettingsSurface(frame, header)
+local PANEL_COLORS = {
+    window = { 0.023, 0.020, 0.017, 0.98 },
+    header = { 0.048, 0.039, 0.030, 0.98 },
+    sidebar = { 0.039, 0.033, 0.027, 0.98 },
+    content = { 0.027, 0.024, 0.021, 0.98 },
+    raised = { 0.057, 0.048, 0.038, 0.98 },
+    control = { 0.075, 0.061, 0.044, 0.98 },
+    controlBorder = { 0.36, 0.29, 0.20, 1 },
+    selected = { 0.15, 0.10, 0.047, 1 },
+    edge = { 0.38, 0.29, 0.18, 1 },
+    rule = { 0.26, 0.21, 0.15, 0.90 },
+    category = { 0.93, 0.75, 0.48 },
+    text = { 0.97, 0.92, 0.83 },
+    muted = { 0.77, 0.71, 0.62 },
+}
+
+local function StyleSettingsSurface(frame, header, role)
     frame:SetBackdrop(PANEL_BACKDROP)
-    if header then frame:SetBackdropColor(0.075, 0.058, 0.035, 0.98)
-    else frame:SetBackdropColor(0.025, 0.023, 0.020, 0.98) end
-    frame:SetBackdropBorderColor(0.32, 0.25, 0.14, 1)
+    frame:SetBackdropColor(unpack(PANEL_COLORS[role or (header and "header" or "window")]))
+    if header or role == "sidebar" or role == "content" then frame:SetBackdropBorderColor(0, 0, 0, 0)
+    else frame:SetBackdropBorderColor(unpack(role and PANEL_COLORS.rule or PANEL_COLORS.edge)) end
+end
+
+local function AddPanelRule(parent, inset, y)
+    local rule = parent:CreateTexture(nil, "ARTWORK")
+    rule:SetPoint("BOTTOMLEFT", inset, y)
+    rule:SetPoint("BOTTOMRIGHT", -inset, y)
+    rule:SetHeight(1)
+    rule:SetColorTexture(unpack(PANEL_COLORS.rule))
+end
+
+local function CreateSettingsHeader(frame, height, onClose)
+    local header = CreateFrame("Frame", nil, frame, BACKDROP_TEMPLATE)
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(height)
+    StyleSettingsSurface(header, true)
+    AddPanelRule(header, 0, 0)
+    local close = CreateFrame("Button", nil, header)
+    close:SetSize(28, 28)
+    close:SetPoint("TOPRIGHT", -6, -5)
+    local hover = close:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints(close)
+    hover:SetColorTexture(1, 0.72, 0.35, 0.12)
+    for _, direction in ipairs({ -1, 1 }) do
+        local line = close:CreateLine(nil, "ARTWORK")
+        line:SetStartPoint("CENTER", close, -4, direction * 4)
+        line:SetEndPoint("CENTER", close, 4, -direction * 4)
+        line:SetThickness(1.5)
+        line:SetColorTexture(unpack(PANEL_COLORS.text))
+    end
+    close:SetScript("OnClick", onClose or function() frame:Hide() end)
+    header.CloseButton = close
+    return header, close
+end
+iST.StyleSettingsSurface = StyleSettingsSurface
+iST.CreateSettingsHeader = CreateSettingsHeader
+
+local SIDEBAR_CHEVRON_OPEN = { -13, 2, -10, -1, -7, 2 }
+local SIDEBAR_CHEVRON_CLOSED = { -11, 3, -8, 0, -11, -3 }
+local function UpdateSidebarHeader(header, collapsed, active)
+    local x1, y1, x2, y2, x3, y3 = unpack(collapsed and SIDEBAR_CHEVRON_CLOSED or SIDEBAR_CHEVRON_OPEN)
+    local color = active and ORANGE or PANEL_COLORS.category
+    header.label:SetTextColor(unpack(color))
+    header.chevronStart:SetColorTexture(unpack(color))
+    header.chevronStart:SetStartPoint("RIGHT", header, x1, y1)
+    header.chevronStart:SetEndPoint("RIGHT", header, x2, y2)
+    header.chevronEnd:SetColorTexture(unpack(color))
+    header.chevronEnd:SetStartPoint("RIGHT", header, x2, y2)
+    header.chevronEnd:SetEndPoint("RIGHT", header, x3, y3)
+end
+
+local function StylePanelNavigation(button, horizontal)
+    button.face = button:CreateTexture(nil, "BACKGROUND")
+    button.face:SetAllPoints(button)
+    button.face:SetColorTexture(unpack(PANEL_COLORS.control))
+    button.selection = button:CreateTexture(nil, "BACKGROUND")
+    button.selection:SetAllPoints(button)
+    button.selection:SetColorTexture(unpack(PANEL_COLORS.selected))
+    button.accent = button:CreateTexture(nil, "ARTWORK")
+    if horizontal then
+        button.accent:SetPoint("BOTTOMLEFT", 3, 0)
+        button.accent:SetPoint("BOTTOMRIGHT", -3, 0)
+        button.accent:SetHeight(2)
+    else
+        button.accent:SetPoint("TOPLEFT", 0, -4)
+        button.accent:SetPoint("BOTTOMLEFT", 0, 4)
+        button.accent:SetWidth(2)
+    end
+    button.accent:SetColorTexture(unpack(ORANGE))
+    local hover = button:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints(button)
+    hover:SetColorTexture(1, 0.78, 0.48, 0.08)
+end
+
+local function UpdatePanelNavigation(button, label, active)
+    button.face:SetShown(not active)
+    button.selection:SetShown(active)
+    button.accent:SetShown(active)
+    label:SetTextColor(unpack(active and PANEL_COLORS.text or PANEL_COLORS.muted))
 end
 
 local function ReadPlayerManaTrim(mana)
@@ -153,6 +259,7 @@ local function StyleSettingsScroll(scrollFrame)
     bar:GetThumbTexture():SetVertexColor(0.72, 0.48, 0.17, 1)
     bar:GetThumbTexture():SetAlpha(1)
 end
+iST.StyleSettingsScroll = StyleSettingsScroll
 
 -- Layout helpers return the next free row so descriptions can wrap naturally.
 
@@ -235,25 +342,16 @@ end
 local function CreateSectionHeader(parent, text, yOffset)
     parent.settingsSection = text
     if parent.indexSetting then parent:indexSetting(text, yOffset) end
-    local header = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+    local header = CreateFrame("Frame", nil, parent)
     header:SetHeight(24)
     header:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, yOffset)
     header:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -10, yOffset)
-    if header.SetBackdrop then
-        header:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8" })
-        header:SetBackdropColor(0.11, 0.08, 0.035, 0.6)
-    end
-
-    local accent = header:CreateTexture(nil, "ARTWORK")
-    accent:SetHeight(1)
-    accent:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 0, 0)
-    accent:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 0, 0)
-    accent:SetColorTexture(1, 0.59, 0.09, 0.4)
+    AddPanelRule(header, 0, 0)
 
     local label = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     label:SetPoint("LEFT", header, "LEFT", 8, 0)
-    label:SetText(text)
-    label:SetTextColor(ORANGE[1], 0.75, 0.20)
+    label:SetText(((text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+    label:SetTextColor(unpack(PANEL_COLORS.category))
 
     return header, yOffset - 34
 end
@@ -450,17 +548,17 @@ local function StyleSettingsButton(btn)
         btn:SetFontString(text)
     end
     btn:SetBackdrop(PANEL_BACKDROP)
-    btn:SetBackdropColor(0.035, 0.030, 0.022, 1)
-    btn:SetBackdropBorderColor(0.52, 0.38, 0.17, 1)
+    btn:SetBackdropColor(unpack(PANEL_COLORS.control))
+    btn:SetBackdropBorderColor(unpack(PANEL_COLORS.controlBorder))
     btn:SetNormalFontObject(GameFontNormal)
     btn:SetHighlightFontObject(GameFontHighlight)
     local function RefreshButton(self)
         local enabled = self:IsEnabled()
-        if enabled and self.settingsPressed then self:SetBackdropColor(0.09, 0.065, 0.025, 1)
-        elseif enabled and self.settingsHovered then self:SetBackdropColor(0.14, 0.10, 0.04, 1)
-        else self:SetBackdropColor(0.035, 0.030, 0.022, 1) end
-        if enabled and self.settingsHovered then self:SetBackdropBorderColor(0.78, 0.53, 0.18, 1)
-        else self:SetBackdropBorderColor(0.52, 0.38, 0.17, 1) end
+        if enabled and self.settingsPressed then self:SetBackdropColor(0.11, 0.08, 0.04, 1)
+        elseif enabled and self.settingsHovered then self:SetBackdropColor(unpack(PANEL_COLORS.selected))
+        else self:SetBackdropColor(unpack(PANEL_COLORS.control)) end
+        if enabled and self.settingsHovered then self:SetBackdropBorderColor(unpack(PANEL_COLORS.edge))
+        else self:SetBackdropBorderColor(unpack(PANEL_COLORS.controlBorder)) end
         self:SetAlpha(enabled and 1 or 0.45)
     end
     btn:SetScript("OnEnter", function(self)
@@ -475,7 +573,7 @@ local function StyleSettingsButton(btn)
     btn:SetScript("OnMouseUp", function(self) self.settingsPressed = false; RefreshButton(self) end)
     btn:SetScript("OnDisable", function(self) self.settingsPressed = false; RefreshButton(self) end)
     btn:SetScript("OnEnable", RefreshButton)
-    btn:GetFontString():SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3])
+    btn:GetFontString():SetTextColor(unpack(PANEL_COLORS.text))
 end
 
 local function CreateSettingsButton(parent, text, width, yOffset, onClick)
@@ -1058,47 +1156,36 @@ function iST:CreateOptionsPanel()
         end
     end
 
-    local shadow = CreateFrame("Frame", nil, settingsFrame, BACKDROP_TEMPLATE)
-    shadow:SetPoint("TOPLEFT", settingsFrame, -1, 1)
-    shadow:SetPoint("BOTTOMRIGHT", settingsFrame, 1, -1)
-    if shadow.SetBackdrop then
-        shadow:SetBackdrop({ edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", edgeSize = 5 })
-        shadow:SetBackdropBorderColor(0, 0, 0, 0.8)
-    end
-
     settingsFrame:RegisterForDrag("LeftButton", "RightButton")
     settingsFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
     settingsFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
 
-    local titleBar = CreateFrame("Frame", nil, settingsFrame, BACKDROP_TEMPLATE)
-    titleBar:SetHeight(40)
-    titleBar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 1, -1)
-    titleBar:SetPoint("TOPRIGHT", settingsFrame, "TOPRIGHT", -1, -1)
-    StyleSettingsSurface(titleBar, true)
+    local titleBar, closeButton = CreateSettingsHeader(settingsFrame, 57, function() iST:SettingsClose() end)
+    local logo = titleBar:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(30, 30)
+    logo:SetPoint("LEFT", 17, 0)
+    logo:SetTexture(iconPath)
 
-    local titleText = titleBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    titleText:SetPoint("LEFT", titleBar, "LEFT", 15, 0)
-    titleText:SetText(Colors.iST .. "iSealTwist|r  |cFFAAA08C" .. L["SettingsLabel"] .. "|r")
+    local titleText = titleBar:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    titleText:SetPoint("TOPLEFT", 57, -10)
+    titleText:SetText("iSealTwist")
+    local context = titleBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    context:SetPoint("TOPLEFT", titleText, "BOTTOMLEFT", 0, -5)
+    context:SetWidth(280)
+    context:SetJustifyH("LEFT")
+    context:SetWordWrap(false)
+    context:SetTextColor(unpack(PANEL_COLORS.muted))
+    context:SetText(L["SettingsLabel"] .. " · v" .. iST.Version)
 
-    local titleAccent = titleBar:CreateTexture(nil, "ARTWORK")
-    titleAccent:SetHeight(1)
-    titleAccent:SetPoint("BOTTOMLEFT", titleBar, "BOTTOMLEFT", 8, 2)
-    titleAccent:SetPoint("BOTTOMRIGHT", titleBar, "BOTTOMRIGHT", -8, 2)
-    titleAccent:SetColorTexture(ORANGE[1], ORANGE[2], ORANGE[3], 0.25)
-
-    local closeButton = CreateFrame("Button", nil, settingsFrame, BACKDROP_TEMPLATE)
-    closeButton:SetSize(26, 26)
-    closeButton:SetPoint("TOPRIGHT", settingsFrame, "TOPRIGHT", -8, -8)
-    StyleSettingsButton(closeButton)
-    closeButton:SetText("X")
-    closeButton:SetScript("OnClick", function() iST:SettingsClose() end)
+    closeButton:ClearAllPoints()
+    closeButton:SetPoint("RIGHT", titleBar, "RIGHT", -9, 0)
 
     -- Page navigation sits beside a shared content area.
     local sidebar = CreateFrame("Frame", nil, settingsFrame, BACKDROP_TEMPLATE)
     sidebar:SetWidth(sidebarWidth)
-    sidebar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 10, -50)
-    sidebar:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 10, 30)
-    StyleSettingsSurface(sidebar)
+    sidebar:SetPoint("TOPLEFT", settingsFrame, "TOPLEFT", 10, -68)
+    sidebar:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 10, 14)
+    StyleSettingsSurface(sidebar, false, "sidebar")
     settingsFrame.sidebar = sidebar
 
     local sidebarScroll = CreateFrame("ScrollFrame", nil, sidebar, "UIPanelScrollFrameTemplate")
@@ -1122,28 +1209,24 @@ function iST:CreateOptionsPanel()
         UpdateSidebarScroll(self:GetVerticalScroll())
     end)
 
-    local footer = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    footer:SetPoint("BOTTOMLEFT", settingsFrame, "BOTTOMLEFT", 14, 11)
-    footer:SetText(L["SettingsSavedAutomatically"])
-    local versionText = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    versionText:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -14, 11)
-    versionText:SetText("v" .. iST.Version)
-
     local contentArea = CreateFrame("Frame", nil, settingsFrame, BACKDROP_TEMPLATE)
     contentArea:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 10, 0)
-    contentArea:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -10, 30)
-    StyleSettingsSurface(contentArea)
+    contentArea:SetPoint("BOTTOMRIGHT", settingsFrame, "BOTTOMRIGHT", -10, 14)
+    StyleSettingsSurface(contentArea, false, "content")
 
     local pageHeader = CreateFrame("Frame", nil, contentArea)
     pageHeader:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 1, -1)
     pageHeader:SetPoint("TOPRIGHT", contentArea, "TOPRIGHT", -1, -1)
-    pageHeader:SetHeight(58)
-    pageHeader.title = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    pageHeader.title:SetPoint("TOPLEFT", pageHeader, "TOPLEFT", 20, -12)
-    pageHeader.subtitle = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    pageHeader.subtitle:SetPoint("TOPLEFT", pageHeader, "TOPLEFT", 20, -34)
-    pageHeader.subtitle:SetPoint("TOPRIGHT", pageHeader, "TOPRIGHT", -20, -34)
+    pageHeader:SetHeight(46)
+    pageHeader.title = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+    pageHeader.title:SetPoint("TOPLEFT", pageHeader, "TOPLEFT", 15, -7)
+    pageHeader.title:SetTextColor(unpack(PANEL_COLORS.text))
+    pageHeader.subtitle = pageHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pageHeader.subtitle:SetPoint("TOPLEFT", pageHeader, "TOPLEFT", 15, -29)
+    pageHeader.subtitle:SetPoint("TOPRIGHT", pageHeader, "TOPRIGHT", -15, -29)
     pageHeader.subtitle:SetJustifyH("LEFT")
+    pageHeader.subtitle:SetWordWrap(true)
+    AddPanelRule(pageHeader, 15, 1)
     settingsFrame.pageHeader = pageHeader
     local sidebarGroups = {
         { title = L["SidebarSetup"],
@@ -1183,7 +1266,7 @@ function iST:CreateOptionsPanel()
             pages[page.key] = page
         end
     end
-    local function SearchText(value)
+    local function PlainText(value)
         return (value or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
     end
 
@@ -1192,11 +1275,11 @@ function iST:CreateOptionsPanel()
         local page = pages[pageKey]
         if not page.container then
             page.container = CreateFrame("Frame", nil, contentArea)
-            page.container:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 5, -62)
+            page.container:SetPoint("TOPLEFT", pageHeader, "BOTTOMLEFT", 4, -4)
             page.container:SetPoint("BOTTOMRIGHT", contentArea, "BOTTOMRIGHT", -5, 5)
             page.container:Hide()
         end
-        if sectionTitle then sectionTitle = SearchText(sectionTitle) end
+        if sectionTitle then sectionTitle = PlainText(sectionTitle) end
         local container = page.container
 
         local scrollFrame = CreateFrame("ScrollFrame", nil, container, "UIPanelScrollFrameTemplate")
@@ -1214,13 +1297,13 @@ function iST:CreateOptionsPanel()
         scrollChild.settingsScroll = scrollFrame
         if page.summary then
             function scrollChild:indexSetting(label, yOffset, description)
-                local heading = SearchText(self.settingsSection)
-                local name = SearchText(label)
+                local heading = PlainText(self.settingsSection)
+                local name = PlainText(label)
                 local path = page.title .. (sectionTitle and " / " .. sectionTitle or "")
                 if heading ~= "" and heading ~= name and heading ~= sectionTitle then path = path .. " / " .. heading end
                 settingIndex[#settingIndex + 1] = { label = name, page = pageKey, section = section, y = -yOffset,
                     path = path,
-                    keywords = SearchText(description):lower() }
+                    keywords = PlainText(description):lower() }
             end
         end
         scrollFrame:HookScript("OnVerticalScroll", function()
@@ -1294,13 +1377,14 @@ function iST:CreateOptionsPanel()
     local previewSeal = iSTSettings.twistFromSeal
 
     local function LayoutSidebar(revealSelection)
-        local y = -8
+        local y = -6
         local selectedTop, selectedBottom
-        for _, group in ipairs(sidebarGroups) do
+        local activeGroup = pages[activePage].sidebarGroup
+        for index, group in ipairs(sidebarGroups) do
+            if index > 1 then y = y - 3 end
             local header = group.header
             header:SetPoint("TOPLEFT", sidebarContent, "TOPLEFT", 3, y)
-            header.toggle:SetText(group.collapsed and "+" or "-")
-            header.bg:SetShown(group.collapsed == true and pages[activePage].sidebarGroup == group)
+            UpdateSidebarHeader(header, group.collapsed, activeGroup == group)
             y = y - header:GetHeight()
             for _, page in ipairs(group) do
                 local button = sidebarButtons[page.key]
@@ -1310,7 +1394,7 @@ function iST:CreateOptionsPanel()
                     if revealSelection and page.key == activePage then
                         selectedTop, selectedBottom = -y, -y + button:GetHeight()
                     end
-                    y = y - 25
+                    y = y - button:GetHeight() - 1
                 end
             end
         end
@@ -1338,37 +1422,18 @@ function iST:CreateOptionsPanel()
         if settingsFrame.CloseSearch then settingsFrame.CloseSearch() end
         pageHeader.title:SetText(sidebarButtons[key].text:GetText())
         SetDescriptionText(pageHeader.subtitle, page.summary or L["SettingsCompanionSummary"])
+        pageHeader:SetHeight(math.max(46, 34 + pageHeader.subtitle:GetStringHeight()))
         for _, item in ipairs(page.sections) do
             local selected = item == page.activeSection
             item.content.settingsScroll:SetShown(selected)
-            if item.tab then
-                item.tab.selected:SetShown(selected)
-                item.tab.accent:SetShown(selected)
-                if selected then
-                    item.tab:SetBackdropBorderColor(0.52, 0.37, 0.17, 0.95)
-                    item.tab.label:SetTextColor(1, 0.81, 0.36)
-                else
-                    item.tab:SetBackdropBorderColor(0.31, 0.24, 0.15, 0.85)
-                    item.tab.label:SetTextColor(0.82, 0.76, 0.66)
-                end
-            end
+            if item.tab then UpdatePanelNavigation(item.tab, item.tab.label, selected) end
         end
         for pageKey, item in pairs(pages) do
             item.container:SetShown(pageKey == key)
         end
         if settingsFrame.UpdatePreviewLayout then settingsFrame.UpdatePreviewLayout() end
         for pageKey, btn in pairs(sidebarButtons) do
-            if pageKey == key then
-                btn.bg:Show()
-                btn.accent:Show()
-                btn.text:SetFontObject(GameFontHighlight)
-                btn.text:SetTextColor(1, 0.78, 0.24)
-            else
-                btn.bg:Hide()
-                btn.accent:Hide()
-                btn.text:SetFontObject(GameFontNormal)
-                btn.text:SetTextColor(0.82, 0.76, 0.66)
-            end
+            UpdatePanelNavigation(btn, btn.text, pageKey == key)
         end
     end
 
@@ -1376,7 +1441,7 @@ function iST:CreateOptionsPanel()
         if #page.sections > 1 then
             local x, y = 10, 0
             for _, section in ipairs(page.sections) do
-                local button = CreateFrame("Button", nil, page.container, BACKDROP_TEMPLATE)
+                local button = CreateFrame("Button", nil, page.container)
                 button.label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 button.label:SetPoint("CENTER")
                 button.label:SetText(section.title)
@@ -1387,24 +1452,7 @@ function iST:CreateOptionsPanel()
                 button:SetSize(width, 26)
                 button:SetPoint("TOPLEFT", page.container, "TOPLEFT", x, y)
                 button:SetScript("OnClick", function() ShowTab(page.key, section) end)
-                button:SetBackdrop(PANEL_BACKDROP)
-                button:SetBackdropColor(0.065, 0.054, 0.04, 0.92)
-
-                button.selected = button:CreateTexture(nil, "ARTWORK")
-                button.selected:SetPoint("TOPLEFT", button, "TOPLEFT", 1, -1)
-                button.selected:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
-                button.selected:SetColorTexture(0.25, 0.16, 0.06, 0.8)
-
-                local hover = button:CreateTexture(nil, "HIGHLIGHT")
-                hover:SetPoint("TOPLEFT", button, "TOPLEFT", 1, -1)
-                hover:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
-                hover:SetColorTexture(1, 0.81, 0.36, 0.12)
-
-                button.accent = button:CreateTexture(nil, "ARTWORK", nil, 1)
-                button.accent:SetHeight(2)
-                button.accent:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT")
-                button.accent:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT")
-                button.accent:SetColorTexture(1, 0.65, 0.16, 1)
+                StylePanelNavigation(button, true)
                 section.tab = button
                 x = x + width + 4
             end
@@ -1412,7 +1460,7 @@ function iST:CreateOptionsPanel()
             divider:SetHeight(1)
             divider:SetPoint("TOPLEFT", page.container, "TOPLEFT", 10, y - 31)
             divider:SetPoint("TOPRIGHT", page.container, "TOPRIGHT", -10, y - 31)
-            divider:SetColorTexture(0.37, 0.28, 0.15, 0.65)
+            divider:SetColorTexture(unpack(PANEL_COLORS.rule))
             page.tabsHeight = 39 - y
         end
     end
@@ -1491,13 +1539,27 @@ function iST:CreateOptionsPanel()
     search:SetSize(222, 26)
     search:SetPoint("RIGHT", editButton, "LEFT", -8, 0)
     StyleSettingsSurface(search)
+    search:SetBackdropBorderColor(unpack(PANEL_COLORS.controlBorder))
     search:SetFontObject(ChatFontNormal)
-    search:SetTextInsets(8, 8, 0, 0)
+    search:SetTextInsets(31, 28, 0, 0)
     search:SetAutoFocus(false)
     search:SetMaxLetters(80)
     local searchHint = search:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    searchHint:SetPoint("LEFT", search, "LEFT", 8, 0)
+    searchHint:SetPoint("LEFT", search, "LEFT", 31, 0)
     searchHint:SetText(L["SettingsSearch"])
+    local searchIcon = search:CreateTexture(nil, "ARTWORK")
+    searchIcon:SetSize(15, 15)
+    searchIcon:SetPoint("LEFT", 9, 0)
+    searchIcon:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_03")
+    searchIcon:SetDesaturated(true)
+    searchIcon:SetVertexColor(0.78, 0.66, 0.43)
+    local clearSearch = CreateFrame("Button", nil, search)
+    clearSearch:SetSize(22, 20)
+    clearSearch:SetPoint("RIGHT", -2, 0)
+    local clearSearchText = clearSearch:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    clearSearchText:SetPoint("CENTER")
+    clearSearchText:SetText("×")
+    clearSearch:Hide()
 
     local results = CreateFrame("Frame", nil, settingsFrame, BACKDROP_TEMPLATE)
     results:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 0, -4)
@@ -1505,9 +1567,8 @@ function iST:CreateOptionsPanel()
     results:SetFrameStrata("DIALOG")
     results:EnableMouse(true)
     results:EnableMouseWheel(true)
-    StyleSettingsSurface(results)
-    results:SetBackdropColor(0.054, 0.045, 0.034, 1)
-    results:SetBackdropBorderColor(0.36, 0.28, 0.17, 1)
+    StyleSettingsSurface(results, false, "raised")
+    results:SetBackdropBorderColor(unpack(PANEL_COLORS.edge))
     results:Hide()
     local matches, rows, first = {}, {}, 1
     local maxRows, resultRowHeight = 8, 38
@@ -1619,12 +1680,16 @@ function iST:CreateOptionsPanel()
         results:Hide()
     end
     settingsFrame:HookScript("OnHide", settingsFrame.CloseSearch)
+    clearSearch:SetScript("OnClick", settingsFrame.CloseSearch)
+    search:SetScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(unpack(ORANGE)) end)
+    search:SetScript("OnEditFocusLost", function(self) self:SetBackdropBorderColor(unpack(PANEL_COLORS.controlBorder)) end)
     search:SetScript("OnEscapePressed", settingsFrame.CloseSearch)
     search:SetScript("OnEnterPressed", function()
         if matches[first] then JumpToSetting(matches[first]) end
     end)
     search:SetScript("OnTextChanged", function(box)
         local query = box:GetText():lower():match("^%s*(.-)%s*$")
+        clearSearch:SetShown(box:GetText() ~= "")
         searchHint:SetShown(query == "")
         matches, first = {}, 1
         if query == "" then results:Hide(); return end
@@ -1651,21 +1716,24 @@ function iST:CreateOptionsPanel()
 
     for _, group in ipairs(sidebarGroups) do
         local header = CreateFrame("Button", nil, sidebarContent)
-        header:SetSize(sidebarContent:GetWidth() - 6, 17)
+        header:SetSize(sidebarContent:GetWidth() - 6, 22)
         group.header = header
 
-        local headerText = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        headerText:SetPoint("LEFT", header, "LEFT", 6, 0)
-        headerText:SetText(Colors.iST .. group.title .. Colors.Reset)
-        header.toggle = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        header.toggle:SetPoint("RIGHT", header, "RIGHT", -8, 0)
+        header.label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        header.label:SetPoint("LEFT", header, "LEFT", 8, 1)
+        header.label:SetPoint("RIGHT", header, "RIGHT", -22, 1)
+        header.label:SetJustifyH("LEFT")
+        header.label:SetWordWrap(false)
+        header.label:SetText(group.title)
 
-        header.bg = header:CreateTexture(nil, "BACKGROUND")
-        header.bg:SetAllPoints(header)
-        header.bg:SetColorTexture(0.85, 0.52, 0.12, 0.14)
+        AddPanelRule(header, 7, 0)
+        header.chevronStart = header:CreateLine(nil, "ARTWORK")
+        header.chevronEnd = header:CreateLine(nil, "ARTWORK")
+        header.chevronStart:SetThickness(1.5)
+        header.chevronEnd:SetThickness(1.5)
         local hover = header:CreateTexture(nil, "HIGHLIGHT")
         hover:SetAllPoints(header)
-        hover:SetColorTexture(1, 1, 1, 0.08)
+        hover:SetColorTexture(0.66, 0.48, 0.27, 0.13)
         header:SetScript("OnClick", function()
             group.collapsed = not group.collapsed
             LayoutSidebar()
@@ -1675,30 +1743,15 @@ function iST:CreateOptionsPanel()
             local btn = CreateFrame("Button", nil, sidebarContent)
             btn:SetSize(sidebarContent:GetWidth() - 6, 24)
 
-            local bg = btn:CreateTexture(nil, "BACKGROUND")
-            bg:SetAllPoints(btn)
-            bg:SetColorTexture(0.85, 0.52, 0.12, 0.14)
-            btn.bg = bg
+            StylePanelNavigation(btn)
 
-            local accent = btn:CreateTexture(nil, "ARTWORK")
-            accent:SetWidth(2)
-            accent:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -3)
-            accent:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 1, 3)
-            accent:SetColorTexture(ORANGE[1], ORANGE[2], ORANGE[3], 0.95)
-            accent:Hide()
-            btn.accent = accent
-
-            local text = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-            text:SetPoint("LEFT", btn, "LEFT", 14, 0)
-            text:SetPoint("RIGHT", btn, "RIGHT", -5, 0)
+            local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            text:SetPoint("LEFT", btn, "LEFT", 11, 0)
+            text:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
             text:SetJustifyH("LEFT")
             text:SetWordWrap(false)
             text:SetText(page.title)
             btn.text = text
-
-            local highlight = btn:CreateTexture(nil, "HIGHLIGHT")
-            highlight:SetAllPoints(btn)
-            highlight:SetColorTexture(1, 1, 1, 0.08)
 
             btn:SetScript("OnClick", function() ShowTab(page.key) end)
 
@@ -1710,7 +1763,7 @@ function iST:CreateOptionsPanel()
     do
         local echoPreview = CreateFrame("Frame", nil, contentArea, BACKDROP_TEMPLATE)
         echoPreview:Hide()
-        StyleSettingsSurface(echoPreview)
+        StyleSettingsSurface(echoPreview, false, "raised")
         local previewTitle = echoPreview:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         previewTitle:SetPoint("TOPLEFT", echoPreview, "TOPLEFT", 14, -10)
         previewTitle:SetText(L["EchoSetupPreview"])
@@ -1934,9 +1987,9 @@ function iST:CreateOptionsPanel()
                     + (iSTSettings.showStackCircles and (iSTSettings.wrathCircleSize or 18) or 0),
                     130 + (iSTSettings.barHeight or 25)
                     + 2 * iST:GetSwordImageTextOffset(previewBar, iST:UsesSwordImages()))
-                local top = -62 - (page.tabsHeight or 0)
-                echoPreview:SetPoint("TOPLEFT", contentArea, "TOPLEFT", 20, top)
-                echoPreview:SetPoint("TOPRIGHT", contentArea, "TOPRIGHT", -20, top)
+                local offset = -(page.tabsHeight or 0) - 4
+                echoPreview:SetPoint("TOPLEFT", pageHeader, "BOTTOMLEFT", 19, offset)
+                echoPreview:SetPoint("TOPRIGHT", pageHeader, "BOTTOMRIGHT", -19, offset)
                 echoPreview:SetHeight(height)
                 RefreshEchoPreview()
             end
@@ -2065,21 +2118,7 @@ function iST:CreateOptionsPanel()
         local y = -10
         _, y = CreateSectionHeader(pairContent, L["SectionSealPair"], y)
 
-        -- The spell table contains every rank; list each seal only once.
-        local sealChoices, fromDropdown, intoDropdown, legend = {}
-        local seenNames = {}
-        for _, name in pairs(iST.SEALS) do
-            if not seenNames[name] then
-                seenNames[name] = true
-                table.insert(sealChoices, name)
-            end
-        end
-        table.sort(sealChoices)
-
-        local function SealIcon(name)
-            local spellID = iST.SEAL_SPELL_IDS and iST.SEAL_SPELL_IDS[name]
-            return spellID and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spellID) or nil
-        end
+        local fromDropdown, intoDropdown, legend
 
         local pairCard = CreateFrame("Frame", nil, pairContent, BACKDROP_TEMPLATE)
         pairCard:SetPoint("TOPLEFT", pairContent, "TOPLEFT", 20, y)
@@ -2107,24 +2146,8 @@ function iST:CreateOptionsPanel()
             if legend then legend:SetText(L["SealPairLegend"]) end
         end
 
-        local function SealDropdownText(option)
-            local name = type(option) == "table" and option.value or option
-            local texture = SealIcon(name)
-            local icon = texture and ("|T" .. tostring(texture) .. ":16:16:0:0|t ") or ""
-            return icon .. name
-        end
-
-        local function SealOptions(values)
-            local options = {}
-            for _, value in ipairs(values) do
-                options[#options + 1] = { value = value, text = SealDropdownText(value) }
-            end
-            return options
-        end
-
         -- Disable the other dropdown's seal so both choices stay different.
-        fromDropdown = CreateStyledDropdown(pairCard, 190,
-            function() return SealOptions(sealChoices) end,
+        fromDropdown = CreateStyledDropdown(pairCard, 190, GetSealPairOptions,
             function() return iSTSettings.twistFromSeal end,
             function(value)
                 if not iST:SetTwistSeal("From", value) then return end
@@ -2132,12 +2155,11 @@ function iST:CreateOptionsPanel()
                 UpdateSealDirection()
                 if settingsFrame.RefreshEchoPreview then settingsFrame.RefreshEchoPreview() end
             end,
-            function(option) return option.text end,
+            nil,
             OtherSealSelected("twistIntoSeal", "TwistIntoSeal"))
         fromDropdown:SetPoint("TOPLEFT", pairCard, "TOPLEFT", 16, -32)
 
-        intoDropdown = CreateStyledDropdown(pairCard, 190,
-            function() return SealOptions(sealChoices) end,
+        intoDropdown = CreateStyledDropdown(pairCard, 190, GetSealPairOptions,
             function() return iSTSettings.twistIntoSeal end,
             function(value)
                 if not iST:SetTwistSeal("Into", value) then return end
@@ -2145,7 +2167,7 @@ function iST:CreateOptionsPanel()
                 UpdateSealDirection()
                 if settingsFrame.RefreshEchoPreview then settingsFrame.RefreshEchoPreview() end
             end,
-            function(option) return option.text end,
+            nil,
             OtherSealSelected("twistFromSeal", "TwistFromSeal"))
         intoDropdown:SetPoint("TOPRIGHT", pairCard, "TOPRIGHT", -16, -32)
         DependsOn(fromDropdown, CombatReason)
@@ -3224,8 +3246,9 @@ function iST:CreateOptionsPanel()
         StyleSettingsSurface(customPopup)
         customPopup:Hide()
         settingsFrame.CustomCuePopup = customPopup
-        local customTitle = customPopup:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        customTitle:SetPoint("TOPLEFT", customPopup, "TOPLEFT", 16, -13)
+        local customHeader = CreateSettingsHeader(customPopup, 36)
+        local customTitle = customHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        customTitle:SetPoint("LEFT", 15, 0)
         local customBox = CreateFrame("EditBox", nil, customPopup, BACKDROP_TEMPLATE)
         customBox:SetSize(318, 28)
         customBox:SetPoint("TOPLEFT", customPopup, "TOPLEFT", 16, -42)
@@ -3234,6 +3257,7 @@ function iST:CreateOptionsPanel()
         customBox:SetTextInsets(8, 8, 0, 0)
         customBox:SetMaxLetters(60)
         customBox:SetAutoFocus(false)
+        customPopup:HookScript("OnHide", function() customBox:ClearFocus() end)
         local function SaveCustomCue()
             if CombatLocked() then customPopup:Hide() return end
             local value = customBox:GetText():match("^%s*(.-)%s*$")
@@ -3267,7 +3291,7 @@ function iST:CreateOptionsPanel()
                 function()
                     local options = {}
                     for _, preset in ipairs(presets) do
-                        options[#options + 1] = { value = preset, text = preset }
+                        options[#options + 1] = { value = preset, text = iST:GetCenterCueText(preset) }
                     end
                     options[#options + 1] = { value = "CUSTOM", text = L["CustomMessage"] }
                     return options
@@ -3282,7 +3306,8 @@ function iST:CreateOptionsPanel()
                         customPopup.key, customPopup.customKey = key, customKey
                         customPopup.fallback, customPopup.dropdown = fallback, dropdown
                         customTitle:SetText(label)
-                        customBox:SetText(iSTSettings[customKey] or iSTSettings[key] or fallback)
+                        local text = iSTSettings[customKey] or iSTSettings[key] or fallback
+                        customBox:SetText(iST:GetCenterCueText(text))
                         customPopup:Show()
                         customBox:SetFocus()
                     else
@@ -3703,22 +3728,12 @@ function iST:CreateOptionsPanel()
     do
         local y = -10
         _, y = CreateSectionHeader(colorsContent, L["SectionSealBarColors"], y)
-        local function SealColorLabel(seal)
-            local spellID = iST.SEAL_SPELL_IDS[seal]
-            if spellID and C_Spell and type(C_Spell.GetSpellName) == "function" then
-                local ok, localized = pcall(C_Spell.GetSpellName, spellID)
-                if ok and not (issecretvalue and issecretvalue(localized))
-                    and type(localized) == "string" then return localized end
-            end
-            return seal
-        end
-
         local previewSealDropdown
         previewSealDropdown, y = CreateSettingsDropdown(colorsContent, L["PreviewSealColor"], y, 250,
             function()
                 local options = {}
                 for _, seal in ipairs(iST.SealBarColorOrder) do
-                    options[#options + 1] = { value = seal, text = SealColorLabel(seal) }
+                    options[#options + 1] = { value = seal, text = iST:GetSealDisplayName(seal) }
                 end
                 return options
             end,
@@ -3731,7 +3746,7 @@ function iST:CreateOptionsPanel()
         DependsOn(previewSealDropdown, sealColorBlocked)
         for _, seal in ipairs(iST.SealBarColorOrder) do
             local selectedSeal = seal
-            y = AddColorEditor(colorsContent, SealColorLabel(selectedSeal), y,
+            y = AddColorEditor(colorsContent, iST:GetSealDisplayName(selectedSeal), y,
                 function() return iSTSettings.sealBarColors[selectedSeal] end,
                 function()
                     iST:UpdateWrathDisplay()
@@ -3849,8 +3864,13 @@ function iST:CreateOptionsPanel()
         local activeProfile = profilesContent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         activeProfile:SetPoint("TOPLEFT", profilesContent, "TOPLEFT", 20, y)
         activeProfile:SetTextColor(1, 0.78, 0.24)
+        local function ProfileDisplayName(name)
+            if name == "Main" then return L["ProfileMainName"] end
+            if name == "Previous setup" then return L["ProfilePreviousName"] end
+            return name
+        end
         local function RefreshActiveProfile()
-            activeProfile:SetText(string.format(L["ProfileActive"], iST:GetActiveProfileName()))
+            activeProfile:SetText(L["ProfileActive"]:format(ProfileDisplayName(iST:GetActiveProfileName())))
         end
         RefreshActiveProfile()
         y = y - 26
@@ -3899,7 +3919,7 @@ function iST:CreateOptionsPanel()
             function()
                 local options = {}
                 for _, name in ipairs(iST:GetSavedProfileNames(true)) do
-                    options[#options + 1] = { value = name, text = name }
+                    options[#options + 1] = { value = name, text = ProfileDisplayName(name) }
                 end
                 if #options == 0 then options[1] = { value = "", text = L["ProfileChoose"] } end
                 return options
@@ -3933,7 +3953,7 @@ function iST:CreateOptionsPanel()
             if selectedProfile == "Previous setup" then return L["SettingsPreviousProfileRename"] end
         end)
         DependsOn(CreateSettingsButtonAt(profilesContent, L["ProfileDelete"], 145, 340, y, function()
-            if not selectedProfile then SetStatus("Select a saved profile.", true); return end
+            if not selectedProfile then SetStatus(L["SettingsSelectProfile"], true); return end
             if selectedProfile == "Main" or selectedProfile == "Previous setup" or selectedProfile == iST:GetActiveProfileName() then
                 local _, err = iST:DeleteProfile(selectedProfile)
                 SetStatus(err, true)
@@ -4042,10 +4062,18 @@ function iST:CreateOptionsPanel()
         end)
         y = y - 10
 
+        _, y = CreateSectionHeader(aboutContent, L["SectionTranslations"], y)
+        local frenchFlag = "|T" .. iST.AddonPath .. "Images\\Locale\\frFR.tga:16|t"
+        local translatorCredit
+        translatorCredit, y = CreateInfoText(aboutContent, frenchFlag .. " Mr_Ghoosty", y)
+        translatorCredit:SetTextColor(unpack(PANEL_COLORS.text))
+
         _, y = CreateSectionHeader(aboutContent, L["SectionCommands"], y)
-        for commandIndex, key in ipairs({ "SlashHelpMenu", "SlashHelp2", "SlashHelpEdit", "SlashHelp3",
+        for _, key in ipairs({ "SlashHelpMenu", "SlashHelp2", "SlashHelpEdit", "SlashHelp3",
             "SlashHelp4", "SlashHelp5", "SlashHelpWhatsNew" }) do
-            _, y = CreateInfoText(aboutContent, L[key], y, "GameFontHighlightSmall")
+            local commandText
+            commandText, y = CreateInfoText(aboutContent, PlainText(L[key]), y, "GameFontHighlightSmall")
+            commandText:SetTextColor(unpack(PANEL_COLORS.text))
         end
 
         _, y = CreateSectionHeader(aboutContent, L["SectionTesting"], y)
@@ -4060,7 +4088,7 @@ function iST:CreateOptionsPanel()
         _, y = CreateInfoText(aboutContent, L["TestingDesc"], y, "GameFontDisableSmall")
         y = y - 12
 
-        _, y = CreateSectionHeader(aboutContent, Colors.iST .. "Links", y)
+        _, y = CreateSectionHeader(aboutContent, L["SectionLinks"], y)
 
         local linkText
         linkText, y = CreateInfoText(aboutContent,
@@ -4074,20 +4102,17 @@ function iST:CreateOptionsPanel()
     local promoData = {
         { content = iWRContent, name = "iWillRemember", addonName = "iWillRemember", page = "iWR",
           desc = L["IWRPromoDesc"], link = L["IWRPromoLink"],
-          installedDesc = Colors.iST .. "iWillRemember" .. Colors.Reset .. " is installed. Open its settings to manage player notes and sync.",
-          buttonText = "Open iWR Settings",
+          installedDesc = L["IWRInstalledDesc"], buttonText = L["OpenIWRSettings"],
           tabLabel = L["TabIWR"], tabLabelPromo = L["TabIWRPromo"],
           getFrame = function() return _G.iWR and _G.iWR.SettingsFrame end },
         { content = iNIFContent, name = "iNeedIfYouNeed", addonName = "iNeedIfYouNeed", page = "iNIF",
           desc = L["INIFPromoDesc"], link = L["INIFPromoLink"],
-          installedDesc = Colors.iST .. "iNeedIfYouNeed" .. Colors.Reset .. " is installed. Open its settings to configure loot options.",
-          buttonText = "Open iNIF Settings",
+          installedDesc = L["INIFInstalledDesc"], buttonText = L["OpenINIFSettings"],
           tabLabel = L["TabINIF"], tabLabelPromo = L["TabINIFPromo"],
           getFrame = function() return _G["iNIFSettingsFrame"] end },
         { content = iRCContent, name = "iRC: Guild Connect", addonName = "iRC", page = "iRC",
           desc = L["IRCPromoDesc"], link = L["IRCPromoLink"],
-          installedDesc = Colors.iST .. "iRC: Guild Connect" .. Colors.Reset .. " is installed. Open its panel to manage guild connections, rules, verification, and community tools.",
-          buttonText = "Open iRC Panel",
+          installedDesc = L["IRCInstalledDesc"], buttonText = L["OpenIRCPanel"],
           tabLabel = L["TabIRC"], tabLabelPromo = L["TabIRCPromo"],
           getFrame = function()
               local aceAddon = LibStub("AceAddon-3.0", true)
@@ -4185,7 +4210,7 @@ end
 
 -- Update this version and its highlights together for the next release
 -- that needs an automatic announcement. Hotfixes keep these notes and their dismissal state.
-local WHATS_NEW_VERSION = "0.10.1"
+local WHATS_NEW_VERSION = "0.11.1"
 
 function iST:OpenProfileTransfer(mode)
     if CombatLocked() or (mode ~= "EXPORT" and mode ~= "IMPORT") then return end
@@ -4204,8 +4229,10 @@ function iST:OpenProfileTransfer(mode)
         StyleSettingsSurface(frame)
         table.insert(UISpecialFrames, frame:GetName())
 
-        local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -16)
+        local header = CreateSettingsHeader(frame, 38)
+        local title = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+        title:SetPoint("LEFT", 17, 0)
+        title:SetTextColor(unpack(PANEL_COLORS.text))
         frame.title = title
         local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         hint:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -45)
@@ -4308,16 +4335,17 @@ function iST:CreateWhatsNewPanel()
     StyleSettingsSurface(frame)
     table.insert(UISpecialFrames, frame:GetName())
 
-    local icon = frame:CreateTexture(nil, "ARTWORK")
+    local header = CreateSettingsHeader(frame, 60)
+    local icon = header:CreateTexture(nil, "ARTWORK")
     icon:SetSize(34, 34)
     icon:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -13)
     icon:SetTexture(iconPath)
 
-    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local title = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
     title:SetPoint("TOPLEFT", frame, "TOPLEFT", 60, -16)
     title:SetText(string.format(L["WhatsNewTitle"], WHATS_NEW_VERSION))
 
-    local intro = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local intro = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     intro:SetPoint("TOPLEFT", frame, "TOPLEFT", 61, -39)
     intro:SetText(L["WhatsNewIntro"])
 
@@ -4328,7 +4356,7 @@ function iST:CreateWhatsNewPanel()
     divider:SetColorTexture(1, 0.59, 0.09, 0.5)
 
     local y = -78
-    for _, key in ipairs({ "WhatsNewSwords", "WhatsNewSetup", "WhatsNewLayout", "WhatsNewReminders", "WhatsNewMacro" }) do
+    for _, key in ipairs({ "WhatsNewLayout", "WhatsNewFrench", "WhatsNewReminders", "WhatsNewStartup" }) do
         local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         heading:SetPoint("TOPLEFT", frame, "TOPLEFT", 20, y)
         heading:SetText(L[key .. "Title"])
@@ -4384,8 +4412,9 @@ end
 
 function iST:CreateQuickMacroPanel()
     if self.QuickMacroFrame then return end
+    local width, inset = 520, 16
     local frame = CreateFrame("Frame", "iSTQuickMacroFrame", UIParent, BACKDROP_TEMPLATE)
-    frame:SetSize(540, 350)
+    frame:SetWidth(width)
     frame:SetPoint("CENTER", UIParent, "CENTER")
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
@@ -4397,113 +4426,89 @@ function iST:CreateQuickMacroPanel()
     StyleSettingsSurface(frame)
     table.insert(UISpecialFrames, frame:GetName())
 
-    local header = CreateFrame("Frame", nil, frame, BACKDROP_TEMPLATE)
-    header:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
-    header:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
-    header:SetHeight(42)
-    StyleSettingsSurface(header, true)
+    local header = CreateSettingsHeader(frame, 42)
+    local icon = header:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(24, 24)
+    icon:SetPoint("LEFT", header, "LEFT", 13, 0)
+    icon:SetTexture(iconPath)
+
     local title = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    title:SetPoint("LEFT", header, "LEFT", 15, 0)
-    title:SetText(Colors.iST .. "iSealTwist|r  |cFFAAA08C" .. L["QuickMacroTitle"] .. "|r")
-    local close = CreateSettingsButtonAt(header, "X", 26, 498, -7, function() frame:Hide() end)
-    close:SetHeight(26)
+    title:SetPoint("LEFT", icon, "RIGHT", 10, 0)
+    title:SetPoint("RIGHT", header, "RIGHT", -42, 0)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    title:SetTextColor(unpack(PANEL_COLORS.text))
+    title:SetText(L["QuickMacroTitle"])
 
-    local intro = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    intro:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -56)
-    intro:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -18, -56)
-    intro:SetJustifyH("LEFT")
-    intro:SetText(L["SealPairLegend"])
+    local formTop, formHeight = -55, 128
+    local form = CreateFrame("Frame", nil, frame, BACKDROP_TEMPLATE)
+    form:SetPoint("TOPLEFT", frame, "TOPLEFT", inset, formTop)
+    form:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -inset, formTop)
+    form:SetHeight(formHeight)
+    StyleSettingsSurface(form, false, "raised")
 
-    local function CreateSealCard(x)
-        local card = CreateFrame("Frame", nil, frame, BACKDROP_TEMPLATE)
-        card:SetSize(246, 154)
-        card:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -86)
-        StyleSettingsSurface(card)
-        card:SetBackdropColor(0.045, 0.036, 0.025, 1)
-        local accent = card:CreateTexture(nil, "ARTWORK")
-        accent:SetColorTexture(1, 0.59, 0.09, 0.8)
-        accent:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -1)
-        accent:SetPoint("TOPRIGHT", card, "TOPRIGHT", -1, -1)
-        accent:SetHeight(2)
-        local divider = card:CreateTexture(nil, "ARTWORK")
-        divider:SetColorTexture(0.35, 0.27, 0.13, 0.8)
-        divider:SetPoint("TOPLEFT", card, "TOPLEFT", 14, -82)
-        divider:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -82)
-        divider:SetHeight(1)
-        return card
-    end
-    local fromCard, intoCard = CreateSealCard(16), CreateSealCard(278)
+    local columnInset, columnGap = 12, 24
+    local columnWidth = (width - 2 * (inset + columnInset) - columnGap) / 2
+    local intoX = columnInset + columnWidth + columnGap
 
-    local names, seen = {}, {}
-    for _, name in pairs(self.SEALS) do
-        if not seen[name] then names[#names + 1], seen[name] = name, true end
-    end
-    table.sort(names)
-    local options = {}
-    for _, name in ipairs(names) do
-        local spellID = self.SEAL_SPELL_IDS[name]
-        local icon = spellID and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spellID)
-        options[#options + 1] = {
-            value = name,
-            text = (icon and "|T" .. tostring(icon) .. ":16:16:0:0|t " or "") .. name,
-        }
-    end
-    local function Label(card, text, y, small)
-        local label = card:CreateFontString(nil, "OVERLAY", small and "GameFontNormalSmall" or "GameFontNormal")
-        label:SetPoint("TOPLEFT", card, "TOPLEFT", 15, y)
+    local function Label(text, x, y, secondary)
+        local label = form:CreateFontString(nil, "OVERLAY", secondary and "GameFontHighlightSmall" or "GameFontNormal")
+        label:SetPoint("TOPLEFT", form, "TOPLEFT", x, y)
+        label:SetWidth(columnWidth)
+        label:SetJustifyH("LEFT")
+        label:SetWordWrap(false)
+        label:SetTextColor(unpack(secondary and PANEL_COLORS.muted or PANEL_COLORS.category))
         label:SetText(text)
-        return label
     end
-    Label(fromCard, L["TwistFromSeal"], -13)
-    Label(intoCard, L["TwistIntoSeal"], -13)
+    Label(L["TwistFromSeal"], columnInset, -11)
+    Label(L["TwistIntoSeal"], intoX, -11)
     local fromDropdown, intoDropdown
-    fromDropdown = CreateStyledDropdown(fromCard, 216,
-        function() return options end,
+    fromDropdown = CreateStyledDropdown(form, columnWidth, GetSealPairOptions,
         function() return iSTSettings.twistFromSeal end,
         function(value)
             if self:SetTwistSeal("From", value) then intoDropdown:Refresh() end
         end, nil,
         OtherSealSelected("twistIntoSeal", "TwistIntoSeal"))
-    fromDropdown:SetPoint("TOPLEFT", fromCard, "TOPLEFT", 15, -34)
-    intoDropdown = CreateStyledDropdown(intoCard, 216,
-        function() return options end,
+    fromDropdown:SetPoint("TOPLEFT", form, "TOPLEFT", columnInset, -31)
+    intoDropdown = CreateStyledDropdown(form, columnWidth, GetSealPairOptions,
         function() return iSTSettings.twistIntoSeal end,
         function(value)
             if self:SetTwistSeal("Into", value) then fromDropdown:Refresh() end
         end, nil,
         OtherSealSelected("twistFromSeal", "TwistFromSeal"))
-    intoDropdown:SetPoint("TOPLEFT", intoCard, "TOPLEFT", 15, -34)
+    intoDropdown:SetPoint("TOPLEFT", form, "TOPLEFT", intoX, -31)
 
-    Label(fromCard, L["SwitchAtStacks"], -96, true)
-    Label(intoCard, L["SwitchAtStacks"], -96, true)
+    Label(L["SwitchAtStacks"], columnInset, -70, true)
+    Label(L["SwitchAtStacks"], intoX, -70, true)
     local stackOptions = {
         { value = 0, text = L["AnyEchoStack"] },
         { value = 1, text = L["OneStack"] },
         { value = 2, text = L["TwoStacks"] },
         { value = 3, text = L["ThreeStacks"] },
     }
-    local fromTarget = CreateStyledDropdown(fromCard, 216,
+    local fromTarget = CreateStyledDropdown(form, columnWidth,
         function() return stackOptions end,
         function() return iSTSettings.twistFromStacks end,
         function(value) self:SetTwistStackTarget("From", value) end)
-    fromTarget:SetPoint("TOPLEFT", fromCard, "TOPLEFT", 15, -114)
-    local intoTarget = CreateStyledDropdown(intoCard, 216,
+    fromTarget:SetPoint("TOPLEFT", form, "TOPLEFT", columnInset, -88)
+    local intoTarget = CreateStyledDropdown(form, columnWidth,
         function() return stackOptions end,
         function() return iSTSettings.twistIntoStacks end,
         function(value) self:SetTwistStackTarget("Into", value) end)
-    intoTarget:SetPoint("TOPLEFT", intoCard, "TOPLEFT", 15, -114)
+    intoTarget:SetPoint("TOPLEFT", form, "TOPLEFT", intoX, -88)
 
-    local help = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    help:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -257)
-    help:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -18, -257)
+    local helpGap = 12
+    local help = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    help:SetPoint("TOPLEFT", form, "BOTTOMLEFT", 0, -helpGap)
+    help:SetWidth(width - 2 * inset)
     help:SetJustifyH("LEFT")
     help:SetWordWrap(true)
+    help:SetTextColor(unpack(PANEL_COLORS.muted))
     help:SetText(L["QuickMacroDesc"])
-    local helpHeight = math.max(14, help:GetStringHeight())
-    local macroY = math.min(-307, -257 - helpHeight - 16)
-    local macros = CreateSettingsButtonAt(frame, L["OpenMacros"], 156, 366, macroY, OpenMacroWindow)
-    macros:SetHeight(30)
-    frame:SetHeight(-macroY + 43)
+    local macroY = formTop - formHeight - helpGap - math.max(14, help:GetStringHeight()) - 14
+    local macroWidth = 148
+    local macros = CreateSettingsButtonAt(frame, L["OpenMacros"], macroWidth, width - inset - macroWidth, macroY, OpenMacroWindow)
+    frame:SetHeight(-macroY + macros:GetHeight() + inset)
     frame:SetScript("OnShow", function()
         CloseOtherAddonMenus()
         for _, dropdown in ipairs({ fromDropdown, intoDropdown, fromTarget, intoTarget }) do
