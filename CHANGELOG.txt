@@ -2,6 +2,13 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.11.2 - Ability Glows & Reminders
+--------------------------------------------------------------------------------
+[ADDED] Consecration readiness and cooldown display.
+[ADDED] Optional gold glows on ability icons and action buttons, configurable per ability.
+[ADDED] Hide buff reminders and their sounds while a fishing pole is equipped (enabled by default).
+[IMPROVED] Reduced background reminder checks and combat event processing.
+
 v0.11.1 - Interface & Buff Reminders
 --------------------------------------------------------------------------------
 [IMPROVED] Settings and popups share a cleaner layout, including the minimap Seal Pair panel and profile import and export.

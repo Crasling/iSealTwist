@@ -3363,6 +3363,7 @@ function iST:CreateOptionsPanel()
     -- Reminders have their own position and do not depend on the swing bar being visible.
     do
         local visibilityOptions = {
+            { "hideOnFishingPole", "ReminderHideOnFishingPole" },
             { "hideOnTaxi", "ReminderHideOnTaxi" },
             { "hideWhileDead", "ReminderHideWhileDead" },
             { "hideInCapitals", "ReminderHideInCapitals" },
@@ -3431,6 +3432,10 @@ function iST:CreateOptionsPanel()
             local function ReminderBlocked()
                 if not CurrentSettings().enabled then return reminderOff end
             end
+            local function AbilityVisibilityBlocked()
+                if ability and CurrentSettings().glowActionButton then return end
+                return ReminderBlocked()
+            end
             local function set(key, value)
                 CurrentSettings()[key] = value
                 iST:ApplyReminderSettings()
@@ -3492,6 +3497,24 @@ function iST:CreateOptionsPanel()
                     end,
                     nil, nil, L["AbilityDisplayStyleDesc"])
                 DependsOn(style, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
+                local iconGlow, buttonGlow
+                iconGlow, y = CreateSettingsCheckbox(remindersContent, L["AbilityDisplayGlowIcon"],
+                    L["AbilityDisplayGlowIconDesc"], y,
+                    function() return CurrentSettings().glowReminder end,
+                    function(value)
+                        if not CombatLocked() then set("glowReminder", value) end
+                    end)
+                DependsOn(iconGlow, function(inCombat)
+                    return CombatReason(inCombat) or ReminderBlocked()
+                        or (not CurrentSettings().showIcon and L["AbilityDisplayGlowNeedsIcon"] or nil)
+                end)
+                buttonGlow, y = CreateSettingsCheckbox(remindersContent, L["AbilityDisplayGlowButton"],
+                    L["AbilityDisplayGlowButtonDesc"], y,
+                    function() return CurrentSettings().glowActionButton end,
+                    function(value)
+                        if not CombatLocked() then set("glowActionButton", value) end
+                    end)
+                DependsOn(buttonGlow, CombatReason)
                 local cooldown
                 cooldown, y = CreateSettingsDropdown(remindersContent, L["AbilityDisplayCooldown"], y, 250,
                     function() return {
@@ -3604,7 +3627,7 @@ function iST:CreateOptionsPanel()
                     L["ReminderHideInBattlegroundsDesc"], y,
                     function() return CurrentSettings().hideInBattlegrounds end,
                     function(value) set("hideInBattlegrounds", value) end)
-                DependsOn(battlegroundCheckbox, ReminderBlocked)
+                DependsOn(battlegroundCheckbox, AbilityVisibilityBlocked)
                 if kind == "FURY" then
                     local protCheckbox
                     protCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderProtOnly"], L["ReminderProtOnlyDesc"], y,
@@ -3623,7 +3646,7 @@ function iST:CreateOptionsPanel()
                     local description = ability and L["AbilityDisplayOnlyInCombatDesc"]
                     combatCheckbox, y = CreateSettingsCheckbox(remindersContent, L["OnlyInCombat"], description, y,
                         function() return CurrentSettings().onlyInCombat end, function(value) set("onlyInCombat", value) end)
-                    DependsOn(combatCheckbox, ReminderBlocked)
+                    DependsOn(combatCheckbox, AbilityVisibilityBlocked)
                 end
                 if kind == "HAMMER" then
                     local blizzardCheckbox
@@ -3635,7 +3658,7 @@ function iST:CreateOptionsPanel()
                     local retCheckbox
                     retCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderRetOnly"], L["ReminderRetOnlyDesc"], y,
                         function() return CurrentSettings().retOnly end, function(value) set("retOnly", value) end)
-                    DependsOn(retCheckbox, ReminderBlocked)
+                    DependsOn(retCheckbox, AbilityVisibilityBlocked)
                 end
                 if kind == "SEAL" then
                     local idleCheckbox

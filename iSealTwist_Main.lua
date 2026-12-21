@@ -3020,7 +3020,11 @@ local function OnEvent(self, event, ...)
     end
 
     if event == "UNIT_COMBAT" then
-        iST:ObserveWrathHitFeedback(...)
+        -- Hit matching is used only by the optional diagnostics. Native Echo
+        -- indicators do not need target damage feedback.
+        if iSTSettings and (iSTSettings.debugMode or (iST.HitDebug and iST.HitDebug:IsActive())) then
+            iST:ObserveWrathHitFeedback(...)
+        end
         local unit, action = ...
         -- The amount field can be secret. Only the defender and action are
         -- needed, and neither is compared until its readability is checked.
@@ -3135,7 +3139,7 @@ local function OnEvent(self, event, ...)
 
     if event == "UNIT_ATTACK_SPEED" then
         local unit = ...
-        if unit == "player" then
+        if not IsSecret(unit) and unit == "player" then
             iST:OnAttackSpeedChanged()
         end
         return
@@ -3180,7 +3184,7 @@ local function OnEvent(self, event, ...)
     if event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED"
         or event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED"
         or event == "PLAYER_SPECIALIZATION_CHANGED" then
-        if event == "PLAYER_SPECIALIZATION_CHANGED" and (...) ~= "player" then return end
+        if event == "PLAYER_SPECIALIZATION_CHANGED" and (IsSecret((...)) or (...) ~= "player") then return end
         iST:RefreshUnsealedWrathState()
         -- The event can arrive before the new tree is readable. Check once more
         -- after the game has had time to apply the loadout.
@@ -3219,9 +3223,15 @@ for _, eventName in ipairs({
 }) do
     if C_EventUtils.IsEventValid(eventName) then
         local registered = false
-        if (eventName == "UNIT_AURA" or eventName == "UNIT_SPELLCAST_START")
+        if (eventName == "UNIT_AURA" or eventName == "UNIT_SPELLCAST_START"
+            or eventName == "UNIT_SPELLCAST_SUCCEEDED" or eventName == "UNIT_ATTACK_SPEED" or eventName == "UNIT_COMBAT")
             and type(eventFrame.RegisterUnitEvent) == "function" then
-            local ok, result = pcall(eventFrame.RegisterUnitEvent, eventFrame, eventName, "player")
+            local ok, result
+            if eventName == "UNIT_COMBAT" then
+                ok, result = pcall(eventFrame.RegisterUnitEvent, eventFrame, eventName, "player", "target")
+            else
+                ok, result = pcall(eventFrame.RegisterUnitEvent, eventFrame, eventName, "player")
+            end
             registered = ok and result == true
             if eventName == "UNIT_AURA" then playerAuraEventsFiltered = registered end
         end
