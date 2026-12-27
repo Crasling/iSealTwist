@@ -3,6 +3,7 @@
 local addonName, iST = ...
 local L = iST.L or {}
 local Colors = iST.Colors or {}
+
 local print = function(...) iST:PrintToChat(...) end
 
 local BACKDROP_TEMPLATE = "BackdropTemplate"

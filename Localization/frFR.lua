@@ -430,6 +430,7 @@ L["SoundShortSweep"] = "Balayage bref" -- AI translated
 L["SoundTriad"] = "Accord à trois notes" -- AI translated
 L["SoundSharedUnavailable"] = "SharedMedia : %s (indisponible)" -- AI translated
 L["SoundChoice"] = "Choisir un son"
+
 L["EchoSounds"] = "Charges d'Écho" -- AI translated
 L["EchoSoundGained"] = "Son au début de l'Écho" -- AI translated
 L["EchoSoundGainedDesc"] = "Joue un son lorsque l'Écho reçoit sa première charge." -- AI translated

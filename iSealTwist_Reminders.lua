@@ -1,5 +1,6 @@
 local _, iST = ...
 local L = iST.L
+
 local FURY_SPELL = 25780
 local HAMMER_THRESHOLD = 0.20
 local HAMMER_REFRESH_SECONDS = 0.05

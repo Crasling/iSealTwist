@@ -1,4 +1,5 @@
 local _, iST = ...
+
 local L = iST.L or {}
 
 local function CopyColor(color)

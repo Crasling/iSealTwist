@@ -4,6 +4,7 @@
 -- Namespace
 local addonName, iST = ...
 
+
 local GetAddOnMetadata = C_AddOns.GetAddOnMetadata
 
 local function IsSecret(value)

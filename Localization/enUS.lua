@@ -440,6 +440,7 @@ L["WrathEchoesReady"] = "Echoes ready"
 L["WrathUnleashNow"] = "Unleash now"
 L["WrathStrikeNow"] = "Strike now"
 L["SoundChoice"] = "Choose Sound"
+
 L["EchoSounds"] = "Echo Stacks"
 L["EchoSoundGained"] = "Sound When Echo Starts"
 L["EchoSoundGainedDesc"] = "Play when an Echo first gains a stack."

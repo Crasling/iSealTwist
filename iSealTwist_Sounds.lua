@@ -27,6 +27,7 @@ iST.SoundChoiceOrder = {
     "MAP_PING", "AUCTION_WINDOW_OPEN", "IG_MAINMENU_OPTION_CHECKBOX_ON", "IG_QUEST_LOG_ABANDON_QUEST",
 }
 
+
 iST.EchoSoundOptions = {
     { event = "Added", enabled = "echoSoundGained", choice = "echoSoundGainedChoice", label = "EchoSoundGained" },
     { event = "ApplicationsIncreased", enabled = "echoSoundIncreased", choice = "echoSoundIncreasedChoice", label = "EchoSoundIncreased" },

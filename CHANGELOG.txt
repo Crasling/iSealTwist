@@ -8,6 +8,7 @@ v0.11.3 - Holy Shock
 [FIXED] Holy Shock displays and glows now support offensive casts on enemies as well as healing injured allies.
 [FIXED] Echo tracking and side-line phase colors recover after restricted aura and frame updates.
 
+
 v0.11.2 - Ability Glows & Reminders
 --------------------------------------------------------------------------------
 [ADDED] Consecration readiness and cooldown display.
