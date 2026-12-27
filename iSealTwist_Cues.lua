@@ -2033,16 +2033,32 @@ local function SetEchoSideLinePhase(row, switch)
 end
 
 local function UpdateEchoSideLinePhase(frame, locked)
+    if frame.phaseBlocked then return end
     local current, cast = iST.State.CurrentSealName, iST.State.WrathLastSealCastName
     if issecretvalue and (issecretvalue(current) or issecretvalue(cast)) then return end
     if frame.phaseValid and frame.phaseSeal == current and frame.phaseCast == cast and frame.phaseLocked == locked then return end
     for _, row in ipairs(frame.liveRows) do
         if row.switchLayer then
             local switch = iST:IsEchoSwitchPhase(row.seal)
-            if switch ~= nil and row.phase ~= switch then pcall(SetEchoSideLinePhase, row, switch) end
+            if switch ~= nil and row.phase ~= switch and not pcall(SetEchoSideLinePhase, row, switch) then
+                frame.phaseValid = nil
+                frame.phaseBlocked = true
+                iST.State.NativeRecoveryPending = true
+                return
+            end
         end
     end
     frame.phaseValid, frame.phaseSeal, frame.phaseCast, frame.phaseLocked = true, current, cast, locked
+end
+
+function iST:ResetNativePhaseBlocks()
+    self.State.CenterSwitchPhaseBlocked = nil
+    for _, frame in pairs(self.EchoSideLines or {}) do
+        if frame.phaseBlocked then
+            frame.phaseBlocked = nil
+            frame.phaseValid = nil
+        end
+    end
 end
 
 local function RefreshEchoSideLineStyle(frame, height, color, style, width)

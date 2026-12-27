@@ -35,7 +35,7 @@ iST.AbilityReminders = {
     HOLY_SHIELD = { ranks = { 1239570, 20928, 20927, 20925 }, talent = 20925, aura = true,
         maxCharges = 4, x = -210, y = 100 },
     SWIFT_JUDGEMENT = { ranks = { 1310994 }, talent = 1310994, needsSeal = true, ready = true, x = 0, y = 188 },
-    HOLY_SHOCK = { ranks = { 20930, 20929, 20473, 1311606 }, talent = 1311606, friendly = true, healthBelow = 1, x = 210, y = 100 },
+    HOLY_SHOCK = { ranks = { 20930, 20929, 20473, 1311606 }, talent = 1311606, healOrDamage = true, healthBelow = 1, x = 210, y = 100 },
     DIVINE_FAVOR = { ranks = { 20216 }, talent = 20216, aura = true, x = 210, y = 144 },
 }
 local activeAbilityTalents, abilityTalentsComplete, talentRefreshPending
@@ -1278,7 +1278,13 @@ local function SetAbilityHealthAlpha(frame, alpha)
     for _, glow in ipairs(frame.activeActionGlows or NO_GLOWS) do glow.health:SetAlpha(alpha) end
 end
 
-local function UpdateAbilityHealth(frame, threshold)
+local function UpdateAbilityHealth(frame, ability)
+    -- Holy Shock also deals damage, so enemies need no missing-health check.
+    if ability.healOrDamage and read(UnitCanAttack, "player", "target") == true then
+        SetAbilityHealthAlpha(frame, 1)
+        return
+    end
+    local threshold = ability.healthBelow
     if frame.healthCurve == nil then
         local ok, curve = pcall(CreateAbilityHealthCurve, threshold)
         frame.healthCurve = ok and curve or false
@@ -1378,9 +1384,9 @@ local function UpdateAbilityCooldown(row, spellID, active, duration, remaining, 
 end
 
 local function HasLivingAbilityTarget(ability)
-    local targetCheck = UnitCanAttack
-    if ability.friendly then targetCheck = UnitCanAssist end
-    return read(targetCheck, "player", "target") == true and read(UnitIsDead, "target") == false
+    if read(UnitIsDead, "target") ~= false then return false end
+    return read(UnitCanAttack, "player", "target") == true
+        or (ability.healOrDamage == true and read(UnitCanAssist, "player", "target") == true)
 end
 
 local function ReadAbilityAvailability(frame, spellCheck, bookCheck, ...)
@@ -1489,7 +1495,7 @@ local function TickAbilityDisplay(frame, delta)
     elseif frame.abilityLive or frame.cooldownLive or frame.actionGlowLive then
         local ability = iST.AbilityReminders[frame.abilityKind]
         -- The health and usability reads can update after the threshold event.
-        if hammer then UpdateAbilityHealth(frame, ability.healthBelow) end
+        if hammer then UpdateAbilityHealth(frame, ability) end
         UpdateAbilityReadiness(frame, ability)
     end
 end
@@ -2099,7 +2105,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
         UpdateShieldChargeArcs(frame, settings, maxCharges, charges, false, moving and preview)
     end
     if (live or cooldownLive or actionLive) and (liveChanged or actionChanged or modeChanged or rankChanged or event) then
-        if ability.healthBelow then UpdateAbilityHealth(frame, ability.healthBelow) end
+        if ability.healthBelow then UpdateAbilityHealth(frame, ability) end
         UpdateAbilityReadiness(frame, ability)
     elseif preview then
         if frame.rangeGate then

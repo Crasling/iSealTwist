@@ -17,6 +17,34 @@ function iST:ArePlayerAurasRestricted()
     return ok and not IsSecret(restricted) and restricted == true
 end
 
+local auraRestrictionTypes = { "Combat", "Encounter", "ChallengeMode", "PvPMatch", "Map" }
+
+function iST:AreNativeAuraUpdatesRestricted()
+    local locked = InCombatLockdown and InCombatLockdown()
+    if IsSecret(locked) or locked == true or self:ArePlayerAurasRestricted() then return true end
+    local types = Enum and Enum.AddOnRestrictionType
+    local states = Enum and Enum.AddOnRestrictionState
+    local check = C_RestrictedActions and C_RestrictedActions.GetAddOnRestrictionState
+    if not (types and states and type(check) == "function") then return false end
+    for _, name in ipairs(auraRestrictionTypes) do
+        local restriction = types[name]
+        if restriction ~= nil then
+            local ok, state = pcall(check, restriction)
+            if not ok or IsSecret(state) or state ~= states.Inactive then return true end
+        end
+    end
+    return false
+end
+
+function iST:IsSpellAuraRestricted(spellID)
+    local check = C_Secrets and C_Secrets.ShouldSpellAuraBeSecret
+    if type(check) == "function" then
+        local ok, restricted = pcall(check, spellID)
+        return not ok or IsSecret(restricted) or restricted ~= false
+    end
+    return self:ArePlayerAurasRestricted()
+end
+
 local function GetLocalizedSpellName(spellID, fallback)
     local ok, localizedName = pcall(C_Spell.GetSpellName, spellID)
     if ok and not IsSecret(localizedName) and type(localizedName) == "string" then
@@ -355,6 +383,12 @@ iST.SettingsDefault = {
     swingTextSize     = 11,
     stackCounterTextSize = 16,
     showCenterSwitchText = true,
+    echoSoundGained = false,
+    echoSoundGainedChoice = "FILE:Bright Chime",
+    echoSoundIncreased = false,
+    echoSoundIncreasedChoice = "FILE:Echo Spark",
+    echoSoundRemoved = false,
+    echoSoundRemovedChoice = "FILE:Falling Ping",
     centerSwitchText = "Switch now",
     centerSwitchCustomText = "Switch now",
     centerSwitchVisual = "TEXT",
@@ -489,6 +523,7 @@ function iST:InitializeSettings()
     iSTSettings.soundThreeStacks = nil
     iSTSettings.soundThreeStacksChoice = nil
     iSTSettings.echoSoundTrigger = nil
+    self:InitializeEchoSoundSettings()
     -- Migrate the old indicator and cue defaults once, before saving current choices.
     if migrateIndicators then
         local cue = iSTSettings.wrathCue
@@ -1926,6 +1961,7 @@ function iST:HasUnsealedWrath()
                 if self.State.Initialized then
                     self:CreateStackManagedDisplay()
                     self:UpdateBarVisibility()
+                    self:SyncEchoSounds()
                 end
             end)
         end
@@ -1968,6 +2004,7 @@ function iST:RefreshUnsealedWrathState()
     end
     self:InvalidateBarState()
     self:UpdateBarVisibility()
+    self:SyncEchoSounds()
 end
 
 function iST:GetWrathDisplayState(now)
@@ -2034,6 +2071,8 @@ function iST:FindWrathEchoAura()
         elseif aura ~= nil then
             if byID and type(aura) == "table" then return aura, true, spell.seal end
             if IsWrathAura(aura) then return aura, true end
+            absenceKnown = nil
+        elseif self:IsSpellAuraRestricted(spell.id) then
             absenceKnown = nil
         end
     end
@@ -2163,7 +2202,7 @@ function iST:ObserveWrathAura(updateInfo, delayed)
         if ok and not IsSecret(aura) then
             if aura == nil then
                 removedCurrent = not state.InCombat
-                    and not (InCombatLockdown and InCombatLockdown())
+                    and not (InCombatLockdown and InCombatLockdown()) and not self:ArePlayerAurasRestricted()
             else
                 local handled, changed = self:ApplyWrathAura(aura, "cached aura instance")
                 if handled then return true, changed end
@@ -2959,6 +2998,28 @@ local REMINDER_WORLD_SETTLE_SECONDS = 2
 local playerAuraEventsFiltered = false
 local pendingSwingResetCast
 
+local function ScheduleNativeAuraRecovery()
+    iST.State.NativeRecoveryPending = true
+    if iST.State.NativeRecoveryScheduled then return end
+    iST.State.NativeRecoveryScheduled = true
+    C_Timer.After(0, function()
+        iST.State.NativeRecoveryScheduled = nil
+        if not iST.State.Initialized or iST:AreNativeAuraUpdatesRestricted() then return end
+        iST.State.NativeRecoveryPending = nil
+        iST:ResetNativePhaseBlocks()
+        iST:ScanForActiveSealOutOfCombat("ADDON_RESTRICTION_STATE_CHANGED")
+        iST:UpdateSealDisplay()
+        iST:ObserveWrathAura()
+        iST:UpdateBarVisibility()
+        iST:CreateStackManagedDisplay()
+        if iST.State.PendingStackCounterColor then iST:ApplyStackCounterColor() end
+        if iST.State.PendingStackStageFormatter then iST:ApplyStackStageFormatter() end
+        if iST.State.PendingStackTypography then iST:ApplyBarTypography() end
+        if iST.State.PendingWrathCircleSize then iST:ApplyWrathCircleSize() end
+        iST:SyncEchoSounds()
+    end)
+end
+
 local function OnEvent(self, event, ...)
     if event == "ADDON_LOADED" then
         local loadedAddon = ...
@@ -2976,18 +3037,21 @@ local function OnEvent(self, event, ...)
     end
 
     if event == "PLAYER_LOGOUT" then
+        iST:SuspendEchoSounds()
         if iST.SaveActiveProfile then iST:SaveActiveProfile() end
         return
     end
 
     if event == "PLAYER_LEAVING_WORLD" then
         iST.State.ReminderSoundResumeAt = math.huge
+        iST:SuspendEchoSounds()
         return
     end
 
     if event == "PLAYER_ENTERING_WORLD" then
         -- Mute before the bar refresh can read a partially loaded aura list.
         iST.State.ReminderSoundResumeAt = GetTime() + REMINDER_WORLD_SETTLE_SECONDS
+        iST:ResumeEchoSoundsAfterWorld()
         pendingSwingResetCast = nil
         local combat = InCombatLockdown and InCombatLockdown()
         if not IsSecret(combat) then
@@ -3005,6 +3069,19 @@ local function OnEvent(self, event, ...)
                 iST.State.PendingMacroRefresh = true
             end
         end)
+        return
+    end
+
+    if event == "ADDON_RESTRICTION_STATE_CHANGED" then
+        local restriction, state = ...
+        local types = Enum and Enum.AddOnRestrictionType
+        local states = Enum and Enum.AddOnRestrictionState
+        if not iST.State.Initialized or not types or not states or IsSecret(restriction) or IsSecret(state)
+            or state ~= states.Inactive or restriction == types.Chat then return end
+        if restriction ~= types.Combat or iST.State.NativeRecoveryPending or iST.State.PendingEchoSoundSync
+            or iST.State.CenterSwitchPhaseBlocked then
+            ScheduleNativeAuraRecovery()
+        end
         return
     end
 
@@ -3076,7 +3153,8 @@ local function OnEvent(self, event, ...)
     if event == "PLAYER_REGEN_ENABLED" then
         iST.State.InCombat = false
         iST:UpdateMoveSurfaceMouse()
-        iST.State.CenterSwitchPhaseBlocked = nil
+        iST.State.NativeRecoveryPending = iST:AreNativeAuraUpdatesRestricted() or nil
+        iST:ResetNativePhaseBlocks()
         -- Stored seals remain available through short combat breaks.
         if iSTSettings.debugMode then
             iST.WrathTracker:GetCount(GetTime())
@@ -3100,6 +3178,7 @@ local function OnEvent(self, event, ...)
             iST.State.ResumeEditAfterCombat = nil
             if not iSTSettings.barLocked and iST:CanEditLayout() then iST:SetBarLocked(false) end
         end
+        iST:SyncEchoSounds()
         return
     end
 
@@ -3209,6 +3288,7 @@ for _, eventName in ipairs({
     "NAME_PLATE_UNIT_REMOVED",
     "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED",
+    "ADDON_RESTRICTION_STATE_CHANGED",
     "PLAYER_DEAD",
     "UPDATE_MACROS",
     "UNIT_AURA",

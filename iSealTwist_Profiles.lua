@@ -330,6 +330,7 @@ local function InstallSnapshot(snapshot, name, mainProfile)
     snapshot.portraitSocketsMigrated = iSTSettings.portraitSocketsMigrated
     iSTSettings = snapshot
     iST:InitializeSettings()
+    if iST.State.Initialized then iST:SyncEchoSounds() end
 end
 
 function iST:ExportSettings()

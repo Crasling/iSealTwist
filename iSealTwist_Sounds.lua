@@ -27,6 +27,18 @@ iST.SoundChoiceOrder = {
     "MAP_PING", "AUCTION_WINDOW_OPEN", "IG_MAINMENU_OPTION_CHECKBOX_ON", "IG_QUEST_LOG_ABANDON_QUEST",
 }
 
+iST.EchoSoundOptions = {
+    { event = "Added", enabled = "echoSoundGained", choice = "echoSoundGainedChoice", label = "EchoSoundGained" },
+    { event = "ApplicationsIncreased", enabled = "echoSoundIncreased", choice = "echoSoundIncreasedChoice", label = "EchoSoundIncreased" },
+    { event = "Removed", enabled = "echoSoundRemoved", choice = "echoSoundRemovedChoice", label = "EchoSoundRemoved" },
+}
+
+local nativeEchoSounds = {}
+
+local function IsSecret(value)
+    return issecretvalue and issecretvalue(value) or false
+end
+
 local function SharedSounds()
     if not LibStub then return nil end
     local ok, media = pcall(LibStub, "LibSharedMedia-3.0", true)
@@ -36,6 +48,28 @@ end
 function iST:IsSoundChoiceValid(choice)
     return self.SoundChoices[choice] ~= nil
         or type(choice) == "string" and choice:sub(1, 4) == "LSM:" and #choice > 4
+end
+
+local function IsFileSoundChoice(choice)
+    if type(choice) ~= "string" then return false end
+    local sound = iST.SoundChoices[choice]
+    return (sound and sound.file ~= nil) or (choice:sub(1, 4) == "LSM:" and #choice > 4)
+end
+
+function iST:InitializeEchoSoundSettings()
+    for _, option in ipairs(self.EchoSoundOptions) do
+        iSTSettings[option.enabled] = iSTSettings[option.enabled] == true
+        if not IsFileSoundChoice(iSTSettings[option.choice]) then
+            iSTSettings[option.choice] = self.SettingsDefault[option.choice]
+        end
+    end
+end
+
+function iST:IsEchoSoundSupported(event)
+    local api = C_UnitAuras
+    local triggers = Enum and Enum.UnitAuraSoundTrigger
+    return api and type(api.AddAuraSound) == "function" and type(api.RemoveAuraSound) == "function"
+        and triggers and triggers[event] ~= nil
 end
 
 function iST:GetSoundOptions(selected)
@@ -76,12 +110,109 @@ function iST:GetSoundOptions(selected)
     return choices
 end
 
+function iST:GetEchoSoundOptions(selected)
+    local options = {}
+    for _, choice in ipairs(self:GetSoundOptions(selected)) do
+        if IsFileSoundChoice(choice.value) then options[#options + 1] = choice end
+    end
+    return options
+end
+
+local function GetSoundFile(choice)
+    if not IsFileSoundChoice(choice) then return end
+    local sound = iST.SoundChoices[choice]
+    if sound then return iST.AddonPath .. "Sounds\\" .. sound.file end
+    local media = SharedSounds()
+    if not media or type(media.Fetch) ~= "function" then return end
+    local ok, file = pcall(media.Fetch, media, "sound", choice:sub(5), true)
+    if not ok or IsSecret(file) then return end
+    if type(file) == "string" and file ~= "" then return file end
+    if type(file) == "number" and file > 0 and file < math.huge and file == math.floor(file) then return file end
+end
+
+-- Registration is independent of every visual cue. Blizzard owns the aura
+-- events and playback, including while its stack count is protected.
+function iST:SyncEchoSounds()
+    if not iSTSettings then return end
+    local api = C_UnitAuras
+    if not (api and type(api.AddAuraSound) == "function" and type(api.RemoveAuraSound) == "function") then return end
+    local wanted, pending = {}, false
+    local enabled = false
+    if iSTSettings.enabled and not self.State.EchoSoundsSuspended then
+        for _, option in ipairs(self.EchoSoundOptions) do
+            if iSTSettings[option.enabled] then enabled = true; break end
+        end
+    end
+    local restricted = enabled and self:AreNativeAuraUpdatesRestricted()
+    local hasTalent = enabled and self:ShouldShowBar()
+        and (restricted and self.State.UnsealedWrathKnown ~= false or not restricted and self:IsWrathTrackingEnabled())
+    if hasTalent then
+        for _, option in ipairs(self.EchoSoundOptions) do
+            if iSTSettings[option.enabled] and self:IsEchoSoundSupported(option.event) then
+                local file = GetSoundFile(iSTSettings[option.choice])
+                if file then
+                    for _, spell in ipairs(self.WrathEchoSpells) do
+                        local key = option.event .. ":" .. spell.id
+                        wanted[key] = { event = option.event, spellID = spell.id, file = file }
+                    end
+                end
+            end
+        end
+    end
+    for key, registered in pairs(nativeEchoSounds) do
+        local desired = wanted[key]
+        if not desired or registered.file ~= desired.file then
+            local ok = pcall(api.RemoveAuraSound, registered.id)
+            if ok then
+                nativeEchoSounds[key] = nil
+            else
+                pending = true
+            end
+        end
+    end
+    for key, desired in pairs(wanted) do
+        -- A registration that could not be removed must keep its handle.
+        if not nativeEchoSounds[key] then
+            if restricted then
+                pending = true
+            else
+                local ok, id = pcall(api.AddAuraSound, Enum.UnitAuraSoundTrigger[desired.event], {
+                    unitToken = "player", spellID = desired.spellID,
+                    soundFileName = type(desired.file) == "string" and desired.file or nil,
+                    soundFileID = type(desired.file) == "number" and desired.file or nil,
+                    outputChannel = "Master",
+                })
+                if ok and not IsSecret(id) and type(id) == "number" then
+                    nativeEchoSounds[key] = { id = id, file = desired.file }
+                else
+                    pending = true
+                end
+            end
+        end
+    end
+    self.State.PendingEchoSoundSync = pending or nil
+end
+
+function iST:SuspendEchoSounds()
+    self.State.EchoSoundWorldGeneration = (self.State.EchoSoundWorldGeneration or 0) + 1
+    self.State.EchoSoundsSuspended = true
+    self:SyncEchoSounds()
+end
+
+function iST:ResumeEchoSoundsAfterWorld()
+    self:SuspendEchoSounds()
+    local generation = self.State.EchoSoundWorldGeneration
+    C_Timer.After(2, function()
+        if generation ~= self.State.EchoSoundWorldGeneration then return end
+        self.State.EchoSoundsSuspended = nil
+        self:SyncEchoSounds()
+    end)
+end
+
 function iST:PlayCueSound(choice)
     if type(choice) == "string" and choice:sub(1, 4) == "LSM:" then
-        local media = SharedSounds()
-        if not media or type(media.Fetch) ~= "function" or type(PlaySoundFile) ~= "function" then return false end
-        local ok, path = pcall(media.Fetch, media, "sound", choice:sub(5), true)
-        if not ok or type(path) ~= "string" or path == "" then return false end
+        local path = GetSoundFile(choice)
+        if not path or type(PlaySoundFile) ~= "function" then return false end
         local playedOK, played = pcall(PlaySoundFile, path, "Master")
         return playedOK and played == true
     end

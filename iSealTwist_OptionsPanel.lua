@@ -1347,6 +1347,7 @@ function iST:CreateOptionsPanel()
     local iRCContent = CreateTabContent("iRC")
     local reminderContents, soundContents = {}, {}
     local genericRemindersContent = CreateTabContent("reminders", L["TabGenericReminders"])
+    local echoSoundsContent = CreateTabContent("sounds", L["EchoSounds"])
     local genericSoundsContent = CreateTabContent("sounds", L["TabGenericReminders"])
     for _, kind in ipairs(iST.BuffReminderKinds) do
         local title = iST:GetReminderTitle(kind)
@@ -2042,6 +2043,7 @@ function iST:CreateOptionsPanel()
                 if not value then iST:StopTestMode() end
                 iST:UpdateBarVisibility()
                 iST:UpdateMoveSurfaceMouse()
+                iST:SyncEchoSounds()
             end)
 
         _, y = CreateSettingsCheckbox(generalContent, L["OnlyAsPaladin"], L["OnlyAsPaladinDesc"], y,
@@ -2049,6 +2051,7 @@ function iST:CreateOptionsPanel()
             function(v)
                 iSTSettings.onlyAsPaladin = v
                 iST:UpdateBarVisibility()
+                iST:SyncEchoSounds()
             end
         )
 
@@ -3697,6 +3700,35 @@ function iST:CreateOptionsPanel()
 
     -- Keep every sound trigger and selection together.
     do
+        local y = -10
+        _, y = CreateSectionHeader(echoSoundsContent, L["EchoSounds"], y)
+        for _, option in ipairs(iST.EchoSoundOptions) do
+            local cue = option
+            local function EchoSoundBlocked(inCombat)
+                return CombatReason(inCombat) or (not iST:IsEchoSoundSupported(cue.event) and L["EchoSoundUnavailable"] or nil)
+            end
+            local checkbox
+            checkbox, y = CreateSettingsCheckbox(echoSoundsContent, L[cue.label], L[cue.label .. "Desc"], y,
+                function() return iSTSettings[cue.enabled] end,
+                function(value)
+                    iSTSettings[cue.enabled] = value
+                    iST:SyncEchoSounds()
+                end)
+            DependsOn(checkbox, EchoSoundBlocked)
+            local dropdown
+            dropdown, y = CreateSettingsDropdown(echoSoundsContent, L["SoundChoice"], y, 370,
+                function() return iST:GetEchoSoundOptions(iSTSettings[cue.choice]) end,
+                function() return iSTSettings[cue.choice] end,
+                function(value)
+                    iSTSettings[cue.choice] = value
+                    iST:SyncEchoSounds()
+                end, 8, function(value) iST:TestCueSound(value) end)
+            DependsOn(dropdown, function(inCombat)
+                return EchoSoundBlocked(inCombat) or (not iSTSettings[cue.enabled] and L["SettingsEnableOption"]:format(L[cue.label]) or nil)
+            end)
+        end
+        echoSoundsContent:SetHeight(math.abs(y) + 10)
+
         local genericY = -10
         for soundIndex, kind in ipairs(iST.BuffReminderKinds) do
             local generic = iST.GenericReminderKinds[kind]
