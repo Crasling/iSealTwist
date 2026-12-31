@@ -483,7 +483,7 @@ function iST:UpdatePlayerWrathBubbles(now)
     if not frame then return end
     local preview = self.State.TestMode
     local echoPreview = preview and self.State.StackTestMode
-    if not iSTSettings.showPlayerWrathBubbles or not self:ShouldShowBar()
+    if not iSTSettings.showPlayerWrathBubbles or not self:ShouldShowGameplayCues()
         or (not echoPreview and not self:IsWrathTrackingEnabled()) then
         frame.updater:Hide()
         frame:Hide()

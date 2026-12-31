@@ -356,6 +356,7 @@ iST.WrathTracker = iST:NewWrathTracker()
 -- Default settings
 iST.SettingsDefault = {
     enabled = true,
+    hideWhileMounted = true,
     showSwingBar = true,
     debugMode = false,
     barWidth = 250,
@@ -1615,8 +1616,27 @@ function iST:ShouldShowBar()
     return true
 end
 
+function iST:IsPlayerMounted()
+    if type(IsMounted) == "function" then
+        local ok, mounted = pcall(IsMounted)
+        if ok and not IsSecret(mounted) and type(mounted) == "boolean" then
+            self.State.Mounted = mounted
+        end
+    end
+    return self.State.Mounted == true
+end
+
+function iST:IsMountedHidden(settings)
+    settings = settings or iSTSettings
+    return settings ~= nil and settings.hideWhileMounted ~= false and self:IsPlayerMounted()
+end
+
+function iST:ShouldShowGameplayCues()
+    return self:ShouldShowBar() and (self.State.TestMode == true or not self:IsMountedHidden())
+end
+
 function iST:ShouldShowAuxiliaryCues()
-    return self:ShouldShowBar() and (iSTSettings.barVisibility ~= "COMBAT"
+    return self:ShouldShowGameplayCues() and (iSTSettings.barVisibility ~= "COMBAT"
         or self.State.InCombat or self.State.TestMode)
 end
 
@@ -1670,7 +1690,7 @@ end
 
 function iST:UpdateSwingBarVisibility(confirmedEcho)
     if not self.BarFrame then return end
-    if not self:ShouldShowBar() then
+    if not self:ShouldShowGameplayCues() then
         self:HideBar()
     -- A confirmed Echo can keep the bar up after the Seal ends.
     elseif iSTSettings.barVisibility ~= "ALWAYS" and not self.State.TestMode then
@@ -2971,6 +2991,8 @@ function iST:RegisterSlashCommands()
             iST:CheckCueSound(argument)
         elseif cmd == "settings" or cmd == "options" or cmd == "config" then
             iST:SettingsToggle()
+        elseif cmd == "sealpair" or cmd == "pair" then
+            iST:QuickMacroToggle()
         elseif cmd == "new" or cmd == "news" then
             iST:OpenWhatsNew()
         elseif cmd == "lock" then
@@ -2984,6 +3006,7 @@ function iST:RegisterSlashCommands()
         else
             print(L["SlashHelp1"])
             print(L["SlashHelp2"])
+            print(L["SlashHelpSealPair"])
             print(L["SlashHelp3"])
             print(L["SlashHelp4"])
             print(L["SlashHelp5"])
@@ -3082,6 +3105,15 @@ local function OnEvent(self, event, ...)
         if restriction ~= types.Combat or iST.State.NativeRecoveryPending or iST.State.PendingEchoSoundSync
             or iST.State.CenterSwitchPhaseBlocked then
             ScheduleNativeAuraRecovery()
+        end
+        return
+    end
+
+    if event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
+        if iSTSettings and iST.State.Initialized then
+            iST:UpdateBarVisibility()
+            iST:UpdateSealDisplay()
+            iST:SyncEchoSounds()
         end
         return
     end
@@ -3291,6 +3323,7 @@ for _, eventName in ipairs({
     "PLAYER_REGEN_ENABLED",
     "ADDON_RESTRICTION_STATE_CHANGED",
     "PLAYER_DEAD",
+    "PLAYER_MOUNT_DISPLAY_CHANGED",
     "UPDATE_MACROS",
     "UNIT_AURA",
     "UNIT_ATTACK_SPEED",

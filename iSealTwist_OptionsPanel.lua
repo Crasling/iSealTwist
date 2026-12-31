@@ -603,6 +603,34 @@ local function CreateSettingsButtonAt(parent, text, width, xOffset, yOffset, onC
     return button
 end
 
+local function CreateMacroResetChoices(parent, x, y, timeWidth, combatWidth, gap)
+    local choices, buttons = {}, {}
+    local function Refresh()
+        local resetOnCombat = iSTSettings.twistMacroResetOnCombat ~= false
+        for _, choice in ipairs(choices) do
+            choice.highlight:SetShown(choice.resetOnCombat == resetOnCombat)
+        end
+    end
+    local function AddChoice(label, width, offset, resetOnCombat)
+        local button = CreateSettingsButtonAt(parent, label, width, offset, y, function()
+            if CombatLocked() or (iSTSettings.twistMacroResetOnCombat ~= false) == resetOnCombat then return end
+            iSTSettings.twistMacroResetOnCombat = resetOnCombat
+            iST:RequestTwistMacroRefresh()
+            Refresh()
+        end, true)
+        local highlight = button:CreateTexture(nil, "ARTWORK")
+        highlight:SetPoint("TOPLEFT", button, "TOPLEFT", 1, -1)
+        highlight:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
+        highlight:SetColorTexture(0.75, 0.43, 0.08, 0.27)
+        choices[#choices + 1] = { highlight = highlight, resetOnCombat = resetOnCombat }
+        buttons[#buttons + 1] = button
+    end
+    AddChoice(L["TwistMacroResetTime"], timeWidth, x, false)
+    AddChoice(L["TwistMacroResetCombat"], combatWidth, x + timeWidth + gap, true)
+    Refresh()
+    return Refresh, buttons
+end
+
 local function OpenMacroWindow()
     -- Opening and changing macros is blocked during combat.
     if InCombatLockdown and InCombatLockdown() then
@@ -2056,6 +2084,15 @@ function iST:CreateOptionsPanel()
             end
         )
 
+        _, y = CreateSettingsCheckbox(generalContent, L["HideWhileMounted"], L["HideWhileMountedDesc"], y,
+            function() return iSTSettings.hideWhileMounted end,
+            function(value)
+                iSTSettings.hideWhileMounted = value
+                iST:UpdateBarVisibility()
+                iST:UpdateSealDisplay()
+                iST:SyncEchoSounds()
+            end)
+
         _, y = CreateSectionHeader(generalContent, L["SectionTextAppearance"], y)
         local function GetFontOptions()
             local options = {}
@@ -2243,30 +2280,8 @@ function iST:CreateOptionsPanel()
         resetLabel:SetPoint("TOPLEFT", pairCard, "TOPLEFT", 16, -224)
         resetLabel:SetText(L["TwistMacroReset"])
 
-        local resetButtons = {}
-        local function RefreshMacroReset()
-            local resetOnCombat = iSTSettings.twistMacroResetOnCombat ~= false
-            for _, choice in ipairs(resetButtons) do
-                choice.highlight:SetShown(choice.resetOnCombat == resetOnCombat)
-            end
-        end
-        local function AddMacroResetChoice(label, width, x, resetOnCombat)
-            local button = CreateSettingsButtonAt(pairCard, label, width, x, -242, function()
-                if CombatLocked() or (iSTSettings.twistMacroResetOnCombat ~= false) == resetOnCombat then return end
-                iSTSettings.twistMacroResetOnCombat = resetOnCombat
-                iST:RequestTwistMacroRefresh()
-                RefreshMacroReset()
-            end, true)
-            local highlight = button:CreateTexture(nil, "ARTWORK")
-            highlight:SetPoint("TOPLEFT", button, "TOPLEFT", 1, -1)
-            highlight:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
-            highlight:SetColorTexture(0.75, 0.43, 0.08, 0.27)
-            resetButtons[#resetButtons + 1] = { highlight = highlight, resetOnCombat = resetOnCombat }
-            DependsOn(button, CombatReason)
-        end
-        AddMacroResetChoice(L["TwistMacroResetTime"], 116, 16, false)
-        AddMacroResetChoice(L["TwistMacroResetCombat"], 158, 134, true)
-        RefreshMacroReset()
+        local RefreshMacroReset, resetButtons = CreateMacroResetChoices(pairCard, 16, -242, 116, 158, 2)
+        for _, button in ipairs(resetButtons) do DependsOn(button, CombatReason) end
 
         local macrosButton = CreateSettingsButtonAt(pairCard, L["OpenMacros"], 130, 0, -242, OpenMacroWindow)
         macrosButton:ClearAllPoints()
@@ -3456,8 +3471,9 @@ function iST:CreateOptionsPanel()
                 DependsOn(CreateSettingsButtonAt(remindersContent, previewLabel, 180, 20, y,
                     function() iST:PreviewReminder(reminderKind) end), function()
                         return ReminderBlocked()
-                            or (kind == "HOLY_SHIELD" and not iST:IsReminderEnabled(reminderKind)
-                                and L["AbilityDisplayRequiresHolyShield"] or nil)
+                            or ((kind == "HOLY_SHIELD" or (ability and ability.passiveAura))
+                                and not iST:IsReminderEnabled(reminderKind)
+                                and L[ability.passiveAura and "AbilityDisplayRequiresReckoning" or "AbilityDisplayRequiresHolyShield"] or nil)
                     end)
                 DependsOn(CreateSettingsButtonAt(remindersContent, L["ResetPosition"], 160, 210, y,
                     function() iST:ResetReminderPosition(reminderKind) end), ReminderBlocked)
@@ -3499,7 +3515,7 @@ function iST:CreateOptionsPanel()
                         settings.showIcon, settings.showText = value ~= "TEXT", value ~= "ICON"
                         iST:ApplyReminderSettings()
                     end,
-                    nil, nil, L["AbilityDisplayStyleDesc"])
+                    nil, nil, L[ability.passiveAura and "AbilityDisplayReckoningStyleDesc" or "AbilityDisplayStyleDesc"])
                 DependsOn(style, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
                 local iconGlow, buttonGlow
                 iconGlow, y = CreateSettingsCheckbox(remindersContent, L["AbilityDisplayGlowIcon"],
@@ -3512,28 +3528,30 @@ function iST:CreateOptionsPanel()
                     return CombatReason(inCombat) or ReminderBlocked()
                         or (not CurrentSettings().showIcon and L["AbilityDisplayGlowNeedsIcon"] or nil)
                 end)
-                buttonGlow, y = CreateSettingsCheckbox(remindersContent, L["AbilityDisplayGlowButton"],
-                    L["AbilityDisplayGlowButtonDesc"], y,
-                    function() return CurrentSettings().glowActionButton end,
-                    function(value)
-                        if not CombatLocked() then set("glowActionButton", value) end
-                    end)
-                DependsOn(buttonGlow, CombatReason)
-                local cooldown
-                cooldown, y = CreateSettingsDropdown(remindersContent, L["AbilityDisplayCooldown"], y, 250,
-                    function() return {
-                        { value = "HIDE", text = L["AbilityDisplayCooldownHide"] },
-                        { value = "TIMER", text = L["AbilityDisplayCooldownTimer"] },
-                        { value = "GRAY_TIMER", text = L["AbilityDisplayCooldownGrayTimer"] },
-                        { value = "GRAY", text = L["AbilityDisplayCooldownGray"] },
-                    } end,
-                    function() return CurrentSettings().cooldownMode end,
-                    function(value)
-                        if not CombatLocked() then set("cooldownMode", value) end
-                    end,
-                    nil, nil, L["AbilityDisplayCooldownDesc"])
-                DependsOn(cooldown, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
-                if ability.maxCharges then
+                if not ability.passiveAura then
+                    buttonGlow, y = CreateSettingsCheckbox(remindersContent, L["AbilityDisplayGlowButton"],
+                        L["AbilityDisplayGlowButtonDesc"], y,
+                        function() return CurrentSettings().glowActionButton end,
+                        function(value)
+                            if not CombatLocked() then set("glowActionButton", value) end
+                        end)
+                    DependsOn(buttonGlow, CombatReason)
+                    local cooldown
+                    cooldown, y = CreateSettingsDropdown(remindersContent, L["AbilityDisplayCooldown"], y, 250,
+                        function() return {
+                            { value = "HIDE", text = L["AbilityDisplayCooldownHide"] },
+                            { value = "TIMER", text = L["AbilityDisplayCooldownTimer"] },
+                            { value = "GRAY_TIMER", text = L["AbilityDisplayCooldownGrayTimer"] },
+                            { value = "GRAY", text = L["AbilityDisplayCooldownGray"] },
+                        } end,
+                        function() return CurrentSettings().cooldownMode end,
+                        function(value)
+                            if not CombatLocked() then set("cooldownMode", value) end
+                        end,
+                        nil, nil, L["AbilityDisplayCooldownDesc"])
+                    DependsOn(cooldown, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
+                end
+                if ability.maxCharges and not ability.passiveAura then
                     local arcs
                     local function ArcSideBlocked(inCombat)
                         return CombatReason(inCombat) or ReminderBlocked()
@@ -3626,6 +3644,14 @@ function iST:CreateOptionsPanel()
             end
             if not generic then
                 _, y = CreateSectionHeader(remindersContent, L["SectionReminderVisibility"], y)
+            end
+            local mountedCheckbox
+            mountedCheckbox, y = CreateSettingsCheckbox(remindersContent, L["HideWhileMounted"],
+                L["ReminderHideWhileMountedDesc"], y,
+                function() return CurrentSettings().hideWhileMounted end,
+                function(value) set("hideWhileMounted", value) end)
+            DependsOn(mountedCheckbox, AbilityVisibilityBlocked)
+            if not generic then
                 local battlegroundCheckbox
                 battlegroundCheckbox, y = CreateSettingsCheckbox(remindersContent, L["ReminderHideInBattlegrounds"],
                     L["ReminderHideInBattlegroundsDesc"], y,
@@ -4125,7 +4151,7 @@ function iST:CreateOptionsPanel()
         translatorCredit:SetTextColor(unpack(PANEL_COLORS.text))
 
         _, y = CreateSectionHeader(aboutContent, L["SectionCommands"], y)
-        for _, key in ipairs({ "SlashHelpMenu", "SlashHelp2", "SlashHelpEdit", "SlashHelp3",
+        for _, key in ipairs({ "SlashHelpMenu", "SlashHelp2", "SlashHelpSealPair", "SlashHelpEdit", "SlashHelp3",
             "SlashHelp4", "SlashHelp5", "SlashHelpWhatsNew" }) do
             local commandText
             commandText, y = CreateInfoText(aboutContent, PlainText(L[key]), y, "GameFontHighlightSmall")
@@ -4562,6 +4588,18 @@ function iST:CreateQuickMacroPanel()
     help:SetTextColor(unpack(PANEL_COLORS.muted))
     help:SetText(L["QuickMacroDesc"])
     local macroY = formTop - formHeight - helpGap - math.max(14, help:GetStringHeight()) - 14
+    local RefreshMacroReset, resetButtons = CreateMacroResetChoices(frame, inset, macroY, 116, 158, 2)
+    for _, button in ipairs(resetButtons) do
+        button:HookScript("OnEnter", function(owner)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(owner, "ANCHOR_TOPLEFT")
+            GameTooltip:SetText(L["TwistMacroReset"], 1, 0.82, 0)
+            GameTooltip:AddLine(L["TwistMacroResetDesc"], 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        button:HookScript("OnLeave", HideOwnedTooltip)
+        button:HookScript("OnHide", HideOwnedTooltip)
+    end
     local macroWidth = 148
     local macros = CreateSettingsButtonAt(frame, L["OpenMacros"], macroWidth, width - inset - macroWidth, macroY, OpenMacroWindow)
     frame:SetHeight(-macroY + macros:GetHeight() + inset)
@@ -4570,6 +4608,7 @@ function iST:CreateQuickMacroPanel()
         for _, dropdown in ipairs({ fromDropdown, intoDropdown, fromTarget, intoTarget }) do
             dropdown:Refresh()
         end
+        RefreshMacroReset()
     end)
     frame:SetScript("OnHide", function()
         if openDropdown and openDropdown.menu then openDropdown.menu:Hide() end

@@ -26,7 +26,7 @@ local CAPITAL_MAPS = { [1453] = "Alliance", [1454] = "Horde", [1455] = "Alliance
 local ABILITY_COOLDOWN_MODES = { HIDE = true, TIMER = true, GRAY_TIMER = true, GRAY = true }
 local NO_GLOWS = {}
 
-iST.AbilityReminderKinds = { "HAMMER", "JUDGEMENT", "HOLY_STRIKE", "CONSECRATION", "HOLY_SHIELD", "SWIFT_JUDGEMENT", "HOLY_SHOCK", "DIVINE_FAVOR" }
+iST.AbilityReminderKinds = { "HAMMER", "JUDGEMENT", "HOLY_STRIKE", "CONSECRATION", "HOLY_SHIELD", "RECKONING", "SWIFT_JUDGEMENT", "HOLY_SHOCK", "DIVINE_FAVOR" }
 iST.AbilityReminders = {
     HAMMER = { ranks = iST.HammerOfWrathRanks, healthBelow = HAMMER_THRESHOLD, x = 0, y = 100 },
     JUDGEMENT = { ranks = { 20271 }, needsSeal = true, ready = true, cooldownMode = "TIMER", x = 0, y = 144 },
@@ -35,6 +35,8 @@ iST.AbilityReminders = {
         cooldownMode = "TIMER", x = 0, y = 276 },
     HOLY_SHIELD = { ranks = { 1239570, 20928, 20927, 20925 }, talent = 20925, aura = true,
         maxCharges = 4, x = -210, y = 100 },
+    RECKONING = { ranks = { 1326084 }, talent = 20177, aura = true, passiveAura = true,
+        maxCharges = 4, x = -210, y = 150 },
     SWIFT_JUDGEMENT = { ranks = { 1310994 }, talent = 1310994, needsSeal = true, ready = true, x = 0, y = 188 },
     HOLY_SHOCK = { ranks = { 20930, 20929, 20473, 1311606 }, talent = 1311606, healOrDamage = true, healthBelow = 1, x = 210, y = 100 },
     DIVINE_FAVOR = { ranks = { 20216 }, talent = 20216, aura = true, x = 210, y = 144 },
@@ -100,12 +102,15 @@ for _, kind in ipairs(iST.AbilityReminderKinds) do
         hideInBattlegrounds = false,
         point = { "CENTER", "CENTER", ability.x, ability.y },
     }
-    if ability.maxCharges then
+    if ability.maxCharges and not ability.passiveAura then
         iST.ReminderDefaults[kind].showChargeLines = false
         iST.ReminderDefaults[kind].chargeArcSide = "BOTH"
         iST.ReminderDefaults[kind].chargeArcScale = 1
         iST.ReminderDefaults[kind].chargeArcColor = { r = 1, g = 0.78, b = 0.28, a = 1 }
     end
+end
+for _, defaults in pairs(iST.ReminderDefaults) do
+    defaults.hideWhileMounted = true
 end
 iST.ReminderDefaults.HAMMER.retOnly = false
 iST.ReminderDefaults.HAMMER.hideBlizzardAlert = false
@@ -114,7 +119,7 @@ local reminderTitles = {
     FURY = "ReminderFury", SEAL = "ReminderSeal", BLESSING = "ReminderBlessing", AURA = "ReminderAura",
     HAMMER = "ReminderHammer", JUDGEMENT = "ReminderJudgement", SWIFT_JUDGEMENT = "ReminderSwiftJudgement",
     HOLY_STRIKE = "ReminderHolyStrike", CONSECRATION = "ReminderConsecration",
-    HOLY_SHIELD = "ReminderHolyShield", HOLY_SHOCK = "ReminderHolyShock", DIVINE_FAVOR = "ReminderDivineFavor",
+    HOLY_SHIELD = "ReminderHolyShield", RECKONING = "ReminderReckoning", HOLY_SHOCK = "ReminderHolyShock", DIVINE_FAVOR = "ReminderDivineFavor",
     AWARENESS = "ReminderAwareness", WELL_FED = "ReminderWellFed", WELL_RESTED = "ReminderWellRested",
 }
 local remindersBySpell = {
@@ -401,8 +406,11 @@ function iST:InitializeReminderSettings()
         if ability then
             settings.hideOnTaxi, settings.hideWhileDead, settings.hideInCapitals = nil, nil, nil
             if not (settings.showIcon or settings.showText) then settings.showText = true end
+            if ability.passiveAura then
+                settings.glowActionButton, settings.cooldownMode = false, "HIDE"
+            end
             if not ABILITY_COOLDOWN_MODES[settings.cooldownMode] then settings.cooldownMode = defaults.cooldownMode end
-            if ability.maxCharges then
+            if ability.maxCharges and not ability.passiveAura then
                 if settings.chargeArcSide ~= "LEFT" and settings.chargeArcSide ~= "RIGHT" then
                     settings.chargeArcSide = "BOTH"
                 end
@@ -1120,7 +1128,8 @@ function iST:InitializeReminders()
         frame:EnableMouse(false)
         frame:RegisterForDrag("LeftButton")
         local ability = self.AbilityReminders[kind]
-        if ability and (not ability.aura or ability.maxCharges) then
+        frame.chargeCountOnly = ability and ability.passiveAura
+        if ability and (not ability.aura or (ability.maxCharges and not ability.passiveAura)) then
             frame.readyGate = CreateFrame("Frame", nil, frame)
             frame.readyGate:SetAllPoints(frame)
             frame.readyGate:EnableMouse(false)
@@ -1237,6 +1246,7 @@ local function KnownAbilityRank(ability)
         end
         if not (activeAbilityTalents and activeAbilityTalents[ability.talent]) then return false end
     end
+    if ability.passiveAura then return ability.ranks[1] end
     local spellBook = C_SpellBook and (C_SpellBook.IsSpellKnown or C_SpellBook.IsSpellInSpellBook)
     for _, spellID in ipairs(ability.ranks) do
         local known = read(spellBook, spellID)
@@ -1248,7 +1258,8 @@ end
 
 function iST:IsReminderEnabled(kind)
     if not iSTSettings.reminders[kind].enabled then return false end
-    if kind == "HOLY_SHIELD" then
+    local ability = self.AbilityReminders[kind]
+    if kind == "HOLY_SHIELD" or (ability and ability.passiveAura) then
         local frame = self.ReminderFrames and self.ReminderFrames[kind]
         return frame ~= nil and type(frame.abilityRank) == "number"
     end
@@ -1540,13 +1551,14 @@ local function ApplyAbilityDisplayStyle(row, settings, icon, message, hasDetail,
     row.title:ClearAllPoints()
     row.timer:ClearAllPoints()
     local hasDuration = row.durationText and hasDetail
-    row.timer:SetFont(fontPath, hasDuration and 24 or 15, "THICKOUTLINE")
+    local hasCharges = hasDetail and (hasDuration or row.chargeCountOnly)
+    row.timer:SetFont(fontPath, hasCharges and 24 or 15, "THICKOUTLINE")
     row.timer:SetJustifyH("CENTER")
     row.timer:SetShown(hasDetail)
     if showIcon then
         row.title:SetPoint("LEFT", row.iconFrame, "RIGHT", 7, hasDuration and 7 or 0)
-        row.timer:SetPoint("CENTER", row.iconFrame, "CENTER", 0, hasDuration and 0 or -8)
-    elseif hasDuration then
+        row.timer:SetPoint("CENTER", row.iconFrame, "CENTER", 0, hasCharges and 0 or -8)
+    elseif hasCharges then
         row.timer:SetPoint("CENTER", row, "CENTER")
         row.title:SetPoint("BOTTOM", row.timer, "TOP", 0, 2)
     else
@@ -1567,7 +1579,7 @@ local function ApplyAbilityDisplayStyle(row, settings, icon, message, hasDetail,
         local width = showText and math.ceil(row.title:GetStringWidth()) or 0
         if showIcon then width = width + (showText and 47 or 40) end
         local height = (showIcon or hasDetail) and 42 or 30
-        if hasDuration and not showIcon then height = 76 end
+        if hasCharges and not showIcon then height = hasDuration and 76 or 58 end
         row:SetSize(math.max(40, width), height)
     end
 
@@ -1690,26 +1702,36 @@ local function CreateAbilityAura(frame, ability, settings)
                 { threshold = 0, format = "" },
                 { threshold = 1, format = "%d" },
             })
-            durationFormatter = C_StringUtil.CreateNumericRuleFormatter()
-            durationFormatter:SetBreakpoints({ { threshold = 0, format = "%.0fs" } })
+            if not ability.passiveAura then
+                durationFormatter = C_StringUtil.CreateNumericRuleFormatter()
+                durationFormatter:SetBreakpoints({ { threshold = 0, format = "%.0fs" } })
+            end
         end
-        container:AddAuraSlot("abilityBuff", OWN_BUFF_FILTER, {
+        local filter = ability.passiveAura and "HELPFUL" or OWN_BUFF_FILTER
+        container:AddAuraSlot("abilityBuff", filter, {
             candidateFilters = { includeSpellIDs = spellIDs },
             initializeFrame = function(button)
                 button:SetAllPoints(container)
                 button:EnableMouse(false)
                 CreateReminderArtwork(button, nil, true)
-                if charges then CreateAbilityDurationLabel(button) end
+                button.chargeCountOnly = ability.passiveAura
+                if durationFormatter then CreateAbilityDurationLabel(button) end
                 ApplyAbilityDisplayStyle(button, settings, frame.abilityIcon, frame.abilityMessage, charges ~= nil, true)
                 if formatter then
                     button.timer:SetText("")
                     button:SetApplicationCount(button.timer, { formatter = formatter })
-                    button:SetDurationText(button.durationText, { textFormatter = durationFormatter })
-                    UpdateShieldChargeArcs(button, settings, charges, nil, true)
+                    if durationFormatter then
+                        button:SetDurationText(button.durationText, { textFormatter = durationFormatter })
+                        UpdateShieldChargeArcs(button, settings, charges, nil, true)
+                    end
                 end
                 frame.auraRow = button
             end,
         })
+        if ability.passiveAura then
+            container:SetEnabled(true)
+            return container
+        end
         local presence = CreateBuffContainer(host)
         AddBuffPresenceGroup(presence, "activeBuff", OWN_BUFF_FILTER, spellIDs)
         local clip = CreateBuffAbsenceClip(host, presence, 1)
@@ -1927,7 +1949,7 @@ end
 UpdateAbilityDisplay = function(frame, kind, now, event)
     local ability = iST.AbilityReminders[kind]
     local settings = iSTSettings.reminders[kind]
-    local enabled = iSTSettings.enabled and (settings.enabled or settings.glowActionButton)
+    local enabled = iSTSettings.enabled and (settings.enabled or (not ability.passiveAura and settings.glowActionButton))
         and not HiddenInBattleground(settings)
     if frame.abilityWatching ~= enabled then
         frame.abilityWatching = enabled
@@ -1945,13 +1967,17 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
                 end
                 UpdateAbilityDisplay(self, kind, GetTime(), name)
             end)
-            local events = { "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE" }
+            local events = { "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED" }
+            if not ability.passiveAura then
+                events[#events + 1] = "SPELL_UPDATE_COOLDOWN"
+                events[#events + 1] = "SPELL_UPDATE_USABLE"
+            end
             if ability.aura then
                 if not frame.auraContainer and C_EventUtils.IsEventValid("UNIT_AURA") then
                     frame:RegisterUnitEvent("UNIT_AURA", "player")
                 end
             end
-            if not ability.aura or ability.maxCharges then
+            if not ability.aura or (ability.maxCharges and not ability.passiveAura) then
                 events[#events + 1] = "PLAYER_TARGET_CHANGED"
                 local unitEvents = { "UNIT_FACTION", "UNIT_FLAGS" }
                 if ability.healthBelow then
@@ -2007,14 +2033,16 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
         frame.abilityArtSpellID = spellID
     end
     local maxCharges = ability.maxCharges
-    if maxCharges and not frame.durationText then CreateAbilityDurationLabel(frame) end
+    if maxCharges and not ability.passiveAura and not frame.durationText then CreateAbilityDurationLabel(frame) end
     if ability.aura then
         if settings.enabled and frame.abilityRank then CreateAbilityAura(frame, ability, settings) end
         SetAbilityAuraTracking(frame, settings.enabled and frame.abilityRank ~= false)
         if settings.enabled and frame.auraRow and read(InCombatLockdown) == false then
             pcall(ApplyAbilityDisplayStyle, frame.auraRow, settings, frame.abilityIcon, frame.abilityMessage,
                 maxCharges ~= nil, true)
-            if maxCharges then pcall(UpdateShieldChargeArcs, frame.auraRow, settings, maxCharges, nil, true) end
+            if maxCharges and not ability.passiveAura then
+                pcall(UpdateShieldChargeArcs, frame.auraRow, settings, maxCharges, nil, true)
+            end
         end
     end
     if previewUntil[kind] and now >= previewUntil[kind] then previewUntil[kind] = nil end
@@ -2023,7 +2051,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
     local preview = settings.enabled and available and (frame.abilityRank ~= false or not ability.talent)
         and (moving or (previewUntil[kind] ~= nil and read(InCombatLockdown) == false
             and read(UnitAffectingCombat, "player") == false))
-    local eligible = available and not preview and frame.abilityRank ~= false
+    local eligible = available and not preview and not iST:IsMountedHidden(settings) and frame.abilityRank ~= false
         and (not settings.retOnly or iST.State.ReminderTalentTree == "RETRIBUTION")
         and (not settings.onlyInCombat or read(InCombatLockdown) == true or read(UnitAffectingCombat, "player") == true)
     frame:EnableMouse(moving and preview)
@@ -2035,8 +2063,10 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
     local aura = settings.enabled and eligible and ability.aura and not nativeAura and ReadAbilityAura(ability.ranks)
     local expiry = aura and aura.expirationTime
     if number(expiry) and expiry > 0 and expiry <= now then aura = nil end
-    local validTarget = eligible and ((ability.aura and not maxCharges) or HasLivingAbilityTarget(ability))
-    local actionLive, actionChanged = SynchronizeActionGlows(frame, ability, settings.glowActionButton, validTarget)
+    local validTarget = eligible and not ability.passiveAura
+        and ((ability.aura and not maxCharges) or HasLivingAbilityTarget(ability))
+    local actionLive, actionChanged = SynchronizeActionGlows(frame, ability,
+        not ability.passiveAura and settings.glowActionButton, validTarget)
     local canShowCue = settings.enabled and validTarget
         and (not ability.aura or nativeAura or (not aura and not iST:ArePlayerAurasRestricted()))
     local live = canShowCue and (not ability.aura or maxCharges ~= nil) or false
@@ -2045,7 +2075,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
     local liveChanged = frame.abilityLive ~= live or frame.cooldownLive ~= cooldownLive or frame.actionGlowLive ~= actionLive
     local modeChanged = frame.cooldownMode ~= cooldownMode
     frame.cooldownMode = cooldownMode
-    local auraExpiry = maxCharges and aura and number(expiry) and expiry > now and expiry or nil
+    local auraExpiry = maxCharges and not ability.passiveAura and aura and number(expiry) and expiry > now and expiry or nil
     if liveChanged or frame.abilityAuraExpiry ~= auraExpiry then
         frame.abilityLive, frame.cooldownLive, frame.actionGlowLive = live, cooldownLive, actionLive
         frame.abilityAuraExpiry = auraExpiry
@@ -2064,7 +2094,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
         frame.displayStrata = strata
     end
     local showCharges = maxCharges ~= nil and (preview or not not aura)
-    local castMessage = maxCharges and L["AbilityDisplayCast"]:format(frame.spellName)
+    local castMessage = maxCharges and not ability.passiveAura and L["AbilityDisplayCast"]:format(frame.spellName)
     if frame.castRow then
         ApplyAbilityDisplayStyle(frame.castRow, settings, frame.abilityIcon, castMessage, false, true)
         frame.castRow:SetShown(live and nativeAura)
@@ -2098,12 +2128,14 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
             frame.timer:SetText(detail)
             frame.displayTimer = detail
         end
-        local duration = preview and "8s" or (auraExpiry and remainingText(auraExpiry - now) or "")
-        if frame.displayDuration ~= duration then
-            frame.durationText:SetText(duration)
-            frame.displayDuration = duration
+        if frame.durationText then
+            local duration = preview and "8s" or (auraExpiry and remainingText(auraExpiry - now) or "")
+            if frame.displayDuration ~= duration then
+                frame.durationText:SetText(duration)
+                frame.displayDuration = duration
+            end
+            UpdateShieldChargeArcs(frame, settings, maxCharges, charges, false, moving and preview)
         end
-        UpdateShieldChargeArcs(frame, settings, maxCharges, charges, false, moving and preview)
     end
     if (live or cooldownLive or actionLive) and (liveChanged or actionChanged or modeChanged or rankChanged or event) then
         if ability.healthBelow then UpdateAbilityHealth(frame, ability) end
@@ -2424,6 +2456,7 @@ function iST:UpdateReminders(fromBuffUpdate)
     local restedEligible = rested.enabled and BuffReminderVisible("WELL_RESTED", rested, paladinVisible)
         and self:CanUseWellRestedReminder()
     local dead = iSTSettings.enabled and read(UnitIsDeadOrGhost, "player") == true
+    local mounted = self:IsPlayerMounted()
     local ticking = retryTalentTree
     local onTaxi
     -- A Seal rescan can refresh reminders while combat-end events are still being dispatched.
@@ -2484,7 +2517,7 @@ function iST:UpdateReminders(fromBuffUpdate)
             if kind == "SEAL" and (not active or state.SealGeneration == state.ReminderSealGenerationAtEntry) then known = false end
             if kind == "FURY" and not active then known = false end
         end
-        local eligible = not (settings.hideWhileDead and dead)
+        local eligible = not (settings.hideWhileMounted and mounted) and not (settings.hideWhileDead and dead)
         if awareness and not awarenessEligible then eligible = false end
         if kind == "FURY" then
             if not furyActive then eligible = false end
@@ -2610,7 +2643,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED",
     "PVP_MATCH_ACTIVE", "PVP_MATCH_COMPLETE",
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED",
-    "PLAYER_MOUNT_DISPLAY_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+    "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
     "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED",
     "UNIT_AURA", "UNIT_SPELLCAST_SUCCEEDED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
     "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_NODE_CHANGED",

@@ -16,6 +16,7 @@ Use **Edit Layout** to move your enabled indicators and reminders. Open **Switch
 | --- | --- |
 | /ist | List commands |
 | /ist settings | Open or close settings |
+| /ist sealpair or /ist pair | Open or close the Seal Pair and Macro panel |
 | /ist new or /ist news | Open What's New |
 | /ist edit | Start or finish editing the layout |
 | /ist lock | Toggle the position lock |

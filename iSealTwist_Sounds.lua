@@ -139,7 +139,7 @@ function iST:SyncEchoSounds()
     if not (api and type(api.AddAuraSound) == "function" and type(api.RemoveAuraSound) == "function") then return end
     local wanted, pending = {}, false
     local enabled = false
-    if iSTSettings.enabled and not self.State.EchoSoundsSuspended then
+    if iSTSettings.enabled and not self.State.EchoSoundsSuspended and not self:IsMountedHidden() then
         for _, option in ipairs(self.EchoSoundOptions) do
             if iSTSettings[option.enabled] then enabled = true; break end
         end

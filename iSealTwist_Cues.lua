@@ -2087,7 +2087,7 @@ local function StyleEchoSideLinePreview(self, frame, count)
 end
 
 function iST:UpdateEchoSideLines(count)
-    local selected = iSTSettings.showEchoSideLines == true and self:ShouldShowBar()
+    local selected = iSTSettings.showEchoSideLines == true and self:ShouldShowGameplayCues()
     local lines = self.EchoSideLines
     if not selected and not lines then return end
     local locked = CombatLocked()
@@ -2659,7 +2659,7 @@ end
 
 function iST:UpdateVerticalSword(count, confirmedEcho)
     local settings = iSTSettings
-    local selected = settings.showVerticalSword and self:ShouldShowBar()
+    local selected = settings.showVerticalSword and self:ShouldShowGameplayCues()
     if not selected and not self.VerticalSwordFrame and not self.SecondVerticalSwordFrame then return end
     local split = selected and settings.verticalSwordMode == "PER_SEAL" and settings.separateSwordPositions
     local locked = CombatLocked()

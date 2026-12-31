@@ -2,6 +2,13 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.11.4 - Seal Pair & Reckoning
+--------------------------------------------------------------------------------
+[ADDED] Open the Seal Pair panel with /ist sealpair or /ist pair.
+[ADDED] Change the macro reset mode directly in the Seal Pair popup.
+[ADDED] Optional Reckoning charge display under Ability Displays.
+[ADDED] Hide the swing bar, Echo cues, individual reminders and ability displays while mounted (enabled by default).
+
 v0.11.3 - Holy Shock
 --------------------------------------------------------------------------------
 [ADDED] Optional Echo sounds for the first stack, each of stacks 2 and 3, and when the Echo ends.
