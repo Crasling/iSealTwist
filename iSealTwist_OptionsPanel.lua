@@ -290,6 +290,7 @@ local SETTING_DESCRIPTIONS = {
     [L["ReminderShowTime"]] = L["ReminderShowTimeDesc"],
     [L["ReminderScale"]] = L["ReminderScaleDesc"],
     [L["AbilityDisplayScale"]] = L["AbilityDisplayScaleDesc"],
+    [L["SelfHealThreshold"]] = L["SelfHealThresholdDesc"],
     [L["AbilityDisplayChargeArcSize"]] = L["AbilityDisplayChargeArcSizeDesc"],
     [L["AbilityDisplayChargeArcColor"]] = L["AbilityDisplayChargeArcColorDesc"],
     [L["ReminderSoundExpiring"]] = L["ReminderSoundExpiringDesc"],
@@ -313,6 +314,7 @@ local SETTING_DESCRIPTIONS = {
     [L["ColorNameplateEcho"]] = L["ColorNameplateEchoDesc"],
     [L["ColorEchoTimerText"]] = L["ColorEchoTimerTextDesc"],
     [L["EchoSideLineHeight"]] = L["EchoSideLineHeightDesc"],
+    [L["EchoSideLineSpacing"]] = L["EchoSideLineSpacingDesc"],
     [L["EchoSideLineColor"]] = L["EchoSideLineColorDesc"],
     [L["NameplateEchoStyle"]] = L["NameplateEchoStyleDesc"],
     [L["NameplateEchoScale"]] = L["NameplateEchoScaleDesc"],
@@ -357,6 +359,11 @@ local function CreateSectionHeader(parent, text, yOffset)
     return header, yOffset - 34
 end
 
+local setupRefreshers
+local function TrackSetupRefresh(callback)
+    if setupRefreshers then setupRefreshers[#setupRefreshers + 1] = callback end
+end
+
 local function CreateSettingsCheckbox(parent, label, descText, yOffset, getFunc, setFunc, indent)
     if parent.indexSetting then parent:indexSetting(label, yOffset, descText or SETTING_DESCRIPTIONS[label]) end
     indent = indent or 0
@@ -371,6 +378,7 @@ local function CreateSettingsCheckbox(parent, label, descText, yOffset, getFunc,
     cb.Text:SetFontObject(GameFontHighlight)
     cb.Text:SetTextColor(0.96, 0.90, 0.78)
     cb:SetChecked(getFunc())
+    TrackSetupRefresh(function() cb:SetChecked(getFunc()) end)
     cb:SetScript("OnClick", function(self)
         setFunc(self:GetChecked() and true or false)
         if iST.InvalidateBarState then iST:InvalidateBarState() end
@@ -539,6 +547,10 @@ local function CreateCustomSlider(parent, label, yOffset, minVal, maxVal, step, 
         SetVisualValue(val)
     end)
     SetVisualValue(getFunc())
+    TrackSetupRefresh(function()
+        isDragging = false
+        SetVisualValue(getFunc())
+    end)
     return track, nextY
 end
 
@@ -628,6 +640,7 @@ local function CreateMacroResetChoices(parent, x, y, timeWidth, combatWidth, gap
     AddChoice(L["TwistMacroResetTime"], timeWidth, x, false)
     AddChoice(L["TwistMacroResetCombat"], combatWidth, x + timeWidth + gap, true)
     Refresh()
+    TrackSetupRefresh(Refresh)
     return Refresh, buttons
 end
 
@@ -941,6 +954,7 @@ local function CreateStyledDropdown(parent, width, getOptions, getValue, setValu
         if openDropdown == self then openDropdown = nil end
     end)
     dropdown:Refresh()
+    TrackSetupRefresh(function() dropdown:Refresh() end)
     return dropdown
 end
 
@@ -1040,6 +1054,7 @@ local function CreateColorEditor(parent, label, yOffset, getFunc, onChange, capt
 
     button:SetScript("OnClick", function()
         if not ColorPickerFrame then return end
+        local specGroup = iSTSettings.activeSpecGroup
 
         -- Some editors need to restore more than one color when Cancel is used.
         local restoreOriginal = captureOriginal and captureOriginal()
@@ -1053,6 +1068,7 @@ local function CreateColorEditor(parent, label, yOffset, getFunc, onChange, capt
         local usesModernPicker = ColorPickerFrame.SetupColorPickerAndShow ~= nil
 
         local function PickerChanged()
+            if specGroup ~= iSTSettings.activeSpecGroup then return end
             local r, g, b = ColorPickerFrame:GetColorRGB()
             local a = original.a
             if usesModernPicker and ColorPickerFrame.GetColorAlpha then
@@ -1064,6 +1080,7 @@ local function CreateColorEditor(parent, label, yOffset, getFunc, onChange, capt
         end
 
         local function PickerCancelled()
+            if specGroup ~= iSTSettings.activeSpecGroup then return end
             if restoreOriginal then
                 restoreOriginal()
                 RefreshSwatch()
@@ -1107,6 +1124,7 @@ local function CreateColorEditor(parent, label, yOffset, getFunc, onChange, capt
     end
 
     RefreshSwatch()
+    TrackSetupRefresh(RefreshSwatch)
     return nextY, RefreshSwatch, button
 end
 
@@ -1128,6 +1146,7 @@ end
 -- Build the window once; opening it later reuses the same controls.
 function iST:CreateOptionsPanel()
     if self.SettingsFrame then return end
+    setupRefreshers = {}
 
     local sidebarWidth = 160
     local contentWidth = 592
@@ -1204,7 +1223,13 @@ function iST:CreateOptionsPanel()
     context:SetJustifyH("LEFT")
     context:SetWordWrap(false)
     context:SetTextColor(unpack(PANEL_COLORS.muted))
-    context:SetText(L["SettingsLabel"] .. " · v" .. iST.Version)
+    local function RefreshSettingsContext()
+        local group = iSTSettings.activeSpecGroup
+        local specialization = group and (" · " .. L["SpecShort"]:format(group)) or ""
+        context:SetText(L["SettingsLabel"] .. " · v" .. iST.Version .. specialization)
+    end
+    RefreshSettingsContext()
+    TrackSetupRefresh(RefreshSettingsContext)
 
     closeButton:ClearAllPoints()
     closeButton:SetPoint("RIGHT", titleBar, "RIGHT", -9, 0)
@@ -2309,6 +2334,7 @@ function iST:CreateOptionsPanel()
         end
         settingsFrame:HookScript("OnShow", RefreshSealPair)
         pages.sealPair.container:HookScript("OnShow", RefreshSealPair)
+        TrackSetupRefresh(RefreshSealPair)
     end
 
     -- Swing bar appearance, information, and color modes.
@@ -2826,6 +2852,7 @@ function iST:CreateOptionsPanel()
         sampleTitle:SetText(L["EchoSideLineSample"])
         local refreshSideLinePreview = iST:CreateEchoSideLineSample(sideLinePreview)
         pages.stacks.container:HookScript("OnShow", refreshSideLinePreview)
+        TrackSetupRefresh(refreshSideLinePreview)
         refreshSideLinePreview()
         local sideLinePreviewBottom = y - sideLinePreview:GetHeight()
 
@@ -2858,6 +2885,16 @@ function iST:CreateOptionsPanel()
             end,
             function(value) return value .. "px" end)
         DependsOn(sideLineHeight, sideLinesBlocked)
+        local spacingRange = iST.CONSTANTS.ECHO_SIDE_LINE_SPACING_RANGE
+        local sideLineSpacing
+        sideLineSpacing, y = CreateCustomSlider(sideLinesContent, L["EchoSideLineSpacing"], y,
+            spacingRange[1], spacingRange[2], 2,
+            function() return iSTSettings.echoSideLineSpacing end,
+            function(value)
+                if iST:SetEchoSideLineSpacing(value) then refreshSideLinePreview() end
+            end,
+            function(value) return value .. "px" end)
+        DependsOn(sideLineSpacing, sideLinesBlocked)
         y = AddColorEditor(sideLinesContent, L["EchoSideLineColor"], y,
             function() return iSTSettings.echoSideLineColor end,
             function()
@@ -3258,6 +3295,7 @@ function iST:CreateOptionsPanel()
         DependsOn(centerModeDropdown, messagesBlocked)
 
         local customPopup = CreateFrame("Frame", nil, settingsFrame, BACKDROP_TEMPLATE)
+        TrackSetupRefresh(function() customPopup:Hide() end)
         customPopup:SetSize(350, 140)
         customPopup:SetPoint("CENTER", settingsFrame, "CENTER")
         customPopup:SetFrameStrata("DIALOG")
@@ -3471,9 +3509,10 @@ function iST:CreateOptionsPanel()
                 DependsOn(CreateSettingsButtonAt(remindersContent, previewLabel, 180, 20, y,
                     function() iST:PreviewReminder(reminderKind) end), function()
                         return ReminderBlocked()
-                            or ((kind == "HOLY_SHIELD" or (ability and ability.passiveAura))
+                            or ((kind == "HOLY_SHIELD" or kind == "OATH" or (ability and ability.passiveAura))
                                 and not iST:IsReminderEnabled(reminderKind)
-                                and L[ability.passiveAura and "AbilityDisplayRequiresReckoning" or "AbilityDisplayRequiresHolyShield"] or nil)
+                                and L[kind == "OATH" and "AbilityDisplayRequiresOath"
+                                    or ability and ability.passiveAura and "AbilityDisplayRequiresReckoning" or "AbilityDisplayRequiresHolyShield"] or nil)
                     end)
                 DependsOn(CreateSettingsButtonAt(remindersContent, L["ResetPosition"], 160, 210, y,
                     function() iST:ResetReminderPosition(reminderKind) end), ReminderBlocked)
@@ -3483,7 +3522,7 @@ function iST:CreateOptionsPanel()
                 y = y - 6
             end
             if not generic then
-                local description = ability and iST:GetAbilityReminderDescription(kind)
+                local description = kind == "OATH" and L["ReminderOathDesc"] or ability and iST:GetAbilityReminderDescription(kind)
                 _, y = CreateSettingsCheckbox(remindersContent, enableLabel, description, y,
                     function() return CurrentSettings().enabled end,
                     function(value)
@@ -3517,6 +3556,14 @@ function iST:CreateOptionsPanel()
                     end,
                     nil, nil, L[ability.passiveAura and "AbilityDisplayReckoningStyleDesc" or "AbilityDisplayStyleDesc"])
                 DependsOn(style, function(inCombat) return CombatReason(inCombat) or ReminderBlocked() end)
+                if ability.selfHeal then
+                    local threshold
+                    threshold, y = CreateCustomSlider(remindersContent, L["SelfHealThreshold"], y, 10, 95, 5,
+                        function() return CurrentSettings().healthThreshold end,
+                        function(value) set("healthThreshold", value) end,
+                        function(value) return value .. "%" end)
+                    DependsOn(threshold, AbilityVisibilityBlocked)
+                end
                 local iconGlow, buttonGlow
                 iconGlow, y = CreateSettingsCheckbox(remindersContent, L["AbilityDisplayGlowIcon"],
                     L["AbilityDisplayGlowIconDesc"], y,
@@ -3619,19 +3666,6 @@ function iST:CreateOptionsPanel()
                     function() return iST:GetReminderSpellOptions(reminderKind) end,
                     function() return CurrentSettings().spell end, function(value) set("spell", value) end)
                 DependsOn(spellDropdown, ReminderBlocked)
-            end
-            if kind == "BLESSING" then
-                local secondaryDropdown
-                secondaryDropdown, y = CreateSettingsDropdown(remindersContent, L["ReminderChooseSecondaryBlessing"], y, 300,
-                    function()
-                        local options = iST:GetReminderSpellOptions(reminderKind)
-                        table.insert(options, 1, { value = "PRIMARY", text = L["ReminderUsePrimaryBlessing"] })
-                        return options
-                    end,
-                    function() return CurrentSettings().secondarySpell end,
-                    function(value) set("secondarySpell", value) end,
-                    nil, nil, L["ReminderChooseSecondaryBlessingDesc"])
-                DependsOn(secondaryDropdown, ReminderBlocked)
             end
             if timed then
                 y = y - 6
@@ -3955,7 +3989,26 @@ function iST:CreateOptionsPanel()
             activeProfile:SetText(L["ProfileActive"]:format(ProfileDisplayName(iST:GetActiveProfileName())))
         end
         RefreshActiveProfile()
+        TrackSetupRefresh(RefreshActiveProfile)
         y = y - 26
+        local specLabel
+        specLabel, y = CreateInfoText(profilesContent, L["SpecUnavailable"], y)
+        local function RefreshSpecLabel()
+            local group = iSTSettings.activeSpecGroup
+            specLabel:SetText(group and L["SpecActive"]:format(group) or L["SpecUnavailable"])
+        end
+        RefreshSpecLabel()
+        TrackSetupRefresh(RefreshSpecLabel)
+        local copyButton
+        copyButton, y = CreateSettingsButton(profilesContent, L["SpecCopy"], 250, y - 6, function()
+            local ok, message = iST:CopySetupToOtherSpec()
+            print(L["PrintPrefix"] .. message)
+        end)
+        DependsOn(copyButton, function(inCombat)
+            return CombatReason(inCombat) or (not iSTSettings.activeSpecGroup and L["SpecUnavailable"] or nil)
+        end)
+        _, y = CreateInfoText(profilesContent, L["SpecCopyDesc"], y, "GameFontDisableSmall")
+        y = y - 8
 
         local nameLabel = profilesContent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         nameLabel:SetPoint("TOPLEFT", profilesContent, "TOPLEFT", 20, y)
@@ -4011,6 +4064,12 @@ function iST:CreateOptionsPanel()
                 selectedProfile, deleteArmed = value ~= "" and value or nil, nil
                 SetStatus("")
             end)
+        TrackSetupRefresh(function()
+            selectedProfile, deleteArmed = iST:GetActiveProfileName(), nil
+            profileDropdown:Refresh()
+            nameBox:SetText("")
+            SetStatus("")
+        end)
 
         DependsOn(CreateSettingsButtonAt(profilesContent, L["ProfileLoad"], 145, 20, y, function()
             local ok, err = iST:LoadProfile(selectedProfile)
@@ -4282,6 +4341,16 @@ function iST:CreateOptionsPanel()
     ShowTab("general")
     RefreshAvailability()
 
+    local refreshers = setupRefreshers
+    setupRefreshers = nil
+    settingsFrame.RefreshActiveSetup = function()
+        if openDropdown and openDropdown.menu then openDropdown.menu:Hide() end
+        openDropdown = nil
+        for _, refresh in ipairs(refreshers) do refresh() end
+        RefreshAvailability()
+        if settingsFrame.UpdatePreviewLayout then settingsFrame.UpdatePreviewLayout() end
+    end
+
     settingsFrame:Hide()
     self.SettingsFrame = settingsFrame
     settingsFrame:HookScript("OnShow", function()
@@ -4292,7 +4361,7 @@ end
 
 -- Update this version and its highlights together for the next release
 -- that needs an automatic announcement. Hotfixes keep these notes and their dismissal state.
-local WHATS_NEW_VERSION = "0.11.1"
+local WHATS_NEW_VERSION = "0.12.1"
 
 function iST:OpenProfileTransfer(mode)
     if CombatLocked() or (mode ~= "EXPORT" and mode ~= "IMPORT") then return end
@@ -4438,7 +4507,7 @@ function iST:CreateWhatsNewPanel()
     divider:SetColorTexture(1, 0.59, 0.09, 0.5)
 
     local y = -78
-    for _, key in ipairs({ "WhatsNewLayout", "WhatsNewFrench", "WhatsNewReminders", "WhatsNewStartup" }) do
+    for _, key in ipairs({ "WhatsNewSpecs", "WhatsNewPaladin", "WhatsNewPresets" }) do
         local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         heading:SetPoint("TOPLEFT", frame, "TOPLEFT", 20, y)
         heading:SetText(L[key .. "Title"])

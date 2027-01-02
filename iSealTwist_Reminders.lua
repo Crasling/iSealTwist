@@ -1,7 +1,7 @@
 local _, iST = ...
 local L = iST.L
 
-local FURY_SPELL = 25780
+local FURY_SPELL, OATH_SPELL = 25780, 1328548
 local HAMMER_THRESHOLD = 0.20
 local HAMMER_REFRESH_SECONDS = 0.05
 local BUFF_REFRESH_SECONDS = 0.20
@@ -26,7 +26,7 @@ local CAPITAL_MAPS = { [1453] = "Alliance", [1454] = "Horde", [1455] = "Alliance
 local ABILITY_COOLDOWN_MODES = { HIDE = true, TIMER = true, GRAY_TIMER = true, GRAY = true }
 local NO_GLOWS = {}
 
-iST.AbilityReminderKinds = { "HAMMER", "JUDGEMENT", "HOLY_STRIKE", "CONSECRATION", "HOLY_SHIELD", "RECKONING", "SWIFT_JUDGEMENT", "HOLY_SHOCK", "DIVINE_FAVOR" }
+iST.AbilityReminderKinds = { "HAMMER", "JUDGEMENT", "HOLY_STRIKE", "CONSECRATION", "HOLY_SHIELD", "RECKONING", "SWIFT_JUDGEMENT", "HOLY_SHOCK", "DIVINE_FAVOR", "SELF_FLASH", "SELF_HOLY_LIGHT" }
 iST.AbilityReminders = {
     HAMMER = { ranks = iST.HammerOfWrathRanks, healthBelow = HAMMER_THRESHOLD, x = 0, y = 100 },
     JUDGEMENT = { ranks = { 20271 }, needsSeal = true, ready = true, cooldownMode = "TIMER", x = 0, y = 144 },
@@ -40,6 +40,10 @@ iST.AbilityReminders = {
     SWIFT_JUDGEMENT = { ranks = { 1310994 }, talent = 1310994, needsSeal = true, ready = true, x = 0, y = 188 },
     HOLY_SHOCK = { ranks = { 20930, 20929, 20473, 1311606 }, talent = 1311606, healOrDamage = true, healthBelow = 1, x = 210, y = 100 },
     DIVINE_FAVOR = { ranks = { 20216 }, talent = 20216, aura = true, x = 210, y = 144 },
+    SELF_FLASH = { ranks = { 19943, 19942, 19941, 19940, 19939, 19750 }, selfHeal = true,
+        healthBelow = 0.6, noTargetRange = true, x = -210, y = 194 },
+    SELF_HOLY_LIGHT = { ranks = { 25292, 10329, 10328, 3472, 1042, 1026, 647, 639, 635 }, selfHeal = true,
+        healthBelow = 0.6, noTargetRange = true, x = -210, y = 238 },
 }
 local activeAbilityTalents, abilityTalentsComplete, talentRefreshPending
 local activeBlessingSpec
@@ -69,6 +73,11 @@ iST.ReminderDefaults = {
         hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false, hideOnFishingPole = true,
         soundExpiring = false, soundMissing = false, soundChoice = "FILE:Soft Chime",
         point = { "CENTER", "CENTER", 180, -165 } },
+    OATH = { enabled = false, showIcon = true, showTime = true, scale = 1,
+        warningSeconds = 60, onlyInCombat = false, hideInBattlegrounds = false,
+        hideOnTaxi = false, hideWhileDead = true, hideInCapitals = false, hideOnFishingPole = true,
+        soundExpiring = false, soundMissing = false, soundChoice = "FILE:Soft Chime",
+        point = { "CENTER", "CENTER", 210, 190 } },
     AWARENESS = { enabled = false, showIcon = true, showTime = true, scale = 1,
         warningSeconds = 60, hideInCombat = true,
         hideInBattlegrounds = true,
@@ -89,7 +98,7 @@ iST.ReminderDefaults = {
         point = { "CENTER", "CENTER", 0, -276 } },
 }
 
-iST.BuffReminderKinds = { "FURY", "SEAL", "BLESSING", "AURA", "WELL_FED", "AWARENESS", "WELL_RESTED" }
+iST.BuffReminderKinds = { "FURY", "SEAL", "BLESSING", "AURA", "OATH", "WELL_FED", "AWARENESS", "WELL_RESTED" }
 iST.ReminderKinds = { unpack(iST.BuffReminderKinds) }
 for _, kind in ipairs(iST.AbilityReminderKinds) do
     local ability = iST.AbilityReminders[kind]
@@ -108,6 +117,9 @@ for _, kind in ipairs(iST.AbilityReminderKinds) do
         iST.ReminderDefaults[kind].chargeArcScale = 1
         iST.ReminderDefaults[kind].chargeArcColor = { r = 1, g = 0.78, b = 0.28, a = 1 }
     end
+    if ability.selfHeal then
+        iST.ReminderDefaults[kind].healthThreshold = 60
+    end
 end
 for _, defaults in pairs(iST.ReminderDefaults) do
     defaults.hideWhileMounted = true
@@ -120,6 +132,7 @@ local reminderTitles = {
     HAMMER = "ReminderHammer", JUDGEMENT = "ReminderJudgement", SWIFT_JUDGEMENT = "ReminderSwiftJudgement",
     HOLY_STRIKE = "ReminderHolyStrike", CONSECRATION = "ReminderConsecration",
     HOLY_SHIELD = "ReminderHolyShield", RECKONING = "ReminderReckoning", HOLY_SHOCK = "ReminderHolyShock", DIVINE_FAVOR = "ReminderDivineFavor",
+    OATH = "ReminderOath", SELF_FLASH = "ReminderSelfFlash", SELF_HOLY_LIGHT = "ReminderSelfHolyLight",
     AWARENESS = "ReminderAwareness", WELL_FED = "ReminderWellFed", WELL_RESTED = "ReminderWellRested",
 }
 local remindersBySpell = {
@@ -404,6 +417,10 @@ function iST:InitializeReminderSettings()
         end
         local ability = self.AbilityReminders[kind]
         if ability then
+            if ability.selfHeal then
+                if not number(settings.healthThreshold) then settings.healthThreshold = defaults.healthThreshold end
+                settings.healthThreshold = math.max(10, math.min(95, settings.healthThreshold))
+            end
             settings.hideOnTaxi, settings.hideWhileDead, settings.hideInCapitals = nil, nil, nil
             if not (settings.showIcon or settings.showText) then settings.showText = true end
             if ability.passiveAura then
@@ -422,6 +439,10 @@ function iST:InitializeReminderSettings()
                 end
                 settings.chargeArcColor = color
             end
+        end
+        if kind == "OATH" then
+            settings.auraUnit, settings.showText, settings.glowReminder = nil, nil, nil
+            settings.glowActionButton, settings.cooldownMode = nil, nil
         end
         if not number(settings.scale) then settings.scale = defaults.scale end
         settings.scale = math.max(0.5, math.min(3, settings.scale))
@@ -589,6 +610,7 @@ end
 
 local buffWatches = {}
 local nextBuffScan = 0
+local oathScan = { nextAt = 0 }
 local function BuildEatingWatch()
     local names = {}
     for _, id in ipairs({ 433, 430, 1248395, 1249918 }) do
@@ -1128,7 +1150,7 @@ function iST:InitializeReminders()
         frame:EnableMouse(false)
         frame:RegisterForDrag("LeftButton")
         local ability = self.AbilityReminders[kind]
-        frame.chargeCountOnly = ability and ability.passiveAura
+        frame.chargeCountOnly = ability and ability.passiveAura and ability.maxCharges ~= nil
         if ability and (not ability.aura or (ability.maxCharges and not ability.passiveAura)) then
             frame.readyGate = CreateFrame("Frame", nil, frame)
             frame.readyGate:SetAllPoints(frame)
@@ -1170,6 +1192,7 @@ end
 function iST:ApplyReminderSettings()
     if not self.ReminderFrames then return end
     nextBuffScan = 0
+    if iSTSettings.reminders.OATH.enabled and not oathScan.talentKnown then oathScan.talentChecked = nil end
     if iSTSettings.reminders.BLESSING.secondarySpell == "PRIMARY" then activeBlessingSpec = nil end
     for kind, frame in pairs(self.ReminderFrames) do
         local settings = iSTSettings.reminders[kind]
@@ -1238,14 +1261,40 @@ local function RenderReminder(frame, showIcon, icon, message, timerText, danger)
     end
 end
 
-local function KnownAbilityRank(ability)
-    if ability.talent then
-        if activeAbilityTalents == nil then
-            local talents, complete = iST:ReadActiveTalentSpells()
-            activeAbilityTalents, abilityTalentsComplete = talents or false, complete
-        end
-        if not (activeAbilityTalents and activeAbilityTalents[ability.talent]) then return false end
+local function HasReminderTalent(spellID)
+    if activeAbilityTalents == nil then
+        local talents, complete = iST:ReadActiveTalentSpells()
+        activeAbilityTalents, abilityTalentsComplete = talents or false, complete
     end
+    return activeAbilityTalents and activeAbilityTalents[spellID] == true
+end
+
+local function HasOathTalent()
+    if oathScan.talentChecked then return oathScan.talentKnown end
+    -- Oath is a castable talent. The active spellbook can confirm it even
+    -- when Forever's talent tree has not finished loading or exposes a
+    -- different definition for the learned spell.
+    local book = C_SpellBook and C_SpellBook.IsSpellKnown
+    local known = read(book, OATH_SPELL) == true or read(IsPlayerSpell, OATH_SPELL) == true
+        or read(IsSpellKnown, OATH_SPELL) == true
+    if not known then
+        local slot = read(C_SpellBook and C_SpellBook.FindSpellBookSlotForSpell,
+            OATH_SPELL, false, false, false, false)
+        known = number(slot) and slot > 0
+    end
+    if known then
+        oathScan.talentKnown, oathScan.talentSource = true, "spellbook"
+    elseif HasReminderTalent(OATH_SPELL) then
+        oathScan.talentKnown, oathScan.talentSource = true, "talent tree"
+    else
+        oathScan.talentKnown, oathScan.talentSource = false, "not confirmed"
+    end
+    oathScan.talentChecked = true
+    return oathScan.talentKnown
+end
+
+local function KnownAbilityRank(ability)
+    if ability.talent and not HasReminderTalent(ability.talent) then return false end
     if ability.passiveAura then return ability.ranks[1] end
     local spellBook = C_SpellBook and (C_SpellBook.IsSpellKnown or C_SpellBook.IsSpellInSpellBook)
     for _, spellID in ipairs(ability.ranks) do
@@ -1258,6 +1307,7 @@ end
 
 function iST:IsReminderEnabled(kind)
     if not iSTSettings.reminders[kind].enabled then return false end
+    if kind == "OATH" then return HasOathTalent() end
     local ability = self.AbilityReminders[kind]
     if kind == "HOLY_SHIELD" or (ability and ability.passiveAura) then
         local frame = self.ReminderFrames and self.ReminderFrames[kind]
@@ -1268,9 +1318,18 @@ end
 
 local function InvalidateAbilityRanks()
     activeAbilityTalents, abilityTalentsComplete = nil, nil
+    oathScan.nextAt = 0
+    oathScan.talentChecked = nil
     for _, kind in ipairs(iST.AbilityReminderKinds) do
         iST.ReminderFrames[kind].abilityRank = nil
     end
+end
+
+function iST:RefreshReminderSpec()
+    if not self.ReminderFrames then return end
+    InvalidateAbilityRanks()
+    self.State.ReminderTalentTree = nil
+    nextTalentTreeRead = 0
 end
 
 local function CreateAbilityHealthCurve(threshold)
@@ -1296,18 +1355,22 @@ local function UpdateAbilityHealth(frame, ability)
         SetAbilityHealthAlpha(frame, 1)
         return
     end
-    local threshold = ability.healthBelow
+    local threshold = ability.selfHeal and iSTSettings.reminders[frame.abilityKind].healthThreshold / 100 or ability.healthBelow
+    local unit = ability.selfHeal and "player" or "target"
+    if frame.healthCurveThreshold ~= threshold then
+        frame.healthCurve, frame.healthCurveThreshold = nil, threshold
+    end
     if frame.healthCurve == nil then
         local ok, curve = pcall(CreateAbilityHealthCurve, threshold)
         frame.healthCurve = ok and curve or false
     end
     if frame.healthCurve then
         -- WoW evaluates the threshold for display, including when health is restricted.
-        local ok, alpha = pcall(UnitHealthPercent, "target", false, frame.healthCurve)
+        local ok, alpha = pcall(UnitHealthPercent, unit, false, frame.healthCurve)
         if ok and (secret(alpha) or number(alpha)) and pcall(SetAbilityHealthAlpha, frame, alpha) then return end
     end
-    local current = read(UnitHealth, "target", false)
-    local maximum = read(UnitHealthMax, "target")
+    local current = read(UnitHealth, unit, false)
+    local maximum = read(UnitHealthMax, unit)
     local below = number(current) and number(maximum) and current > 0 and maximum > 0
         and current / maximum < threshold
     SetAbilityHealthAlpha(frame, below and 1 or 0)
@@ -1396,6 +1459,7 @@ local function UpdateAbilityCooldown(row, spellID, active, duration, remaining, 
 end
 
 local function HasLivingAbilityTarget(ability)
+    if ability.selfHeal then return read(UnitIsDeadOrGhost, "player") == false end
     if read(UnitIsDead, "target") ~= false then return false end
     return read(UnitCanAttack, "player", "target") == true
         or (ability.healOrDamage == true and read(UnitCanAssist, "player", "target") == true)
@@ -1500,14 +1564,15 @@ local function TickAbilityDisplay(frame, delta)
         else
             local text = remainingText(frame.abilityAuraExpiry - now)
             if frame.displayDuration ~= text then
-                frame.durationText:SetText(text)
+                local label = frame.durationText or frame.timer
+                label:SetText(text)
                 frame.displayDuration = text
             end
         end
     elseif frame.abilityLive or frame.cooldownLive or frame.actionGlowLive then
         local ability = iST.AbilityReminders[frame.abilityKind]
         -- The health and usability reads can update after the threshold event.
-        if hammer then UpdateAbilityHealth(frame, ability) end
+        if hammer or ability.selfHeal then UpdateAbilityHealth(frame, ability) end
         UpdateAbilityReadiness(frame, ability)
     end
 end
@@ -1714,8 +1779,8 @@ local function CreateAbilityAura(frame, ability, settings)
                 button:SetAllPoints(container)
                 button:EnableMouse(false)
                 CreateReminderArtwork(button, nil, true)
-                button.chargeCountOnly = ability.passiveAura
-                if durationFormatter then CreateAbilityDurationLabel(button) end
+                button.chargeCountOnly = ability.passiveAura and charges ~= nil
+                if durationFormatter and charges then CreateAbilityDurationLabel(button) end
                 ApplyAbilityDisplayStyle(button, settings, frame.abilityIcon, frame.abilityMessage, charges ~= nil, true)
                 if formatter then
                     button.timer:SetText("")
@@ -1985,7 +2050,7 @@ UpdateAbilityDisplay = function(frame, kind, now, event)
                     unitEvents[#unitEvents + 1] = "UNIT_MAXHEALTH"
                 end
                 for _, name in ipairs(unitEvents) do
-                    if C_EventUtils.IsEventValid(name) then frame:RegisterUnitEvent(name, "target") end
+                    if C_EventUtils.IsEventValid(name) then frame:RegisterUnitEvent(name, ability.selfHeal and "player" or "target") end
                 end
             end
             for _, event in ipairs(events) do
@@ -2293,7 +2358,7 @@ local function CreateNativeBuffWarning(root, kind, watch)
     return native
 end
 
-local function ConfigureBuffExpiry(slot, settings, icon, title)
+local function CreateBuffExpiryFormatter(settings, icon, title)
     local formatter = C_StringUtil.CreateNumericRuleFormatter()
     local refresh = string.format(L["ReminderRefreshBuff"], title):gsub("%%", "%%%%")
     if settings.showIcon then refresh = ("|T%d:28:28|t  "):format(icon) .. refresh end
@@ -2303,7 +2368,11 @@ local function ConfigureBuffExpiry(slot, settings, icon, title)
         { threshold = 0, format = limit > 0 and refresh or "" },
         { threshold = limit + 0.001, format = "" },
     })
-    slot.button:SetDurationText(slot.label, { textFormatter = formatter })
+    return formatter
+end
+
+local function ConfigureBuffExpiry(slot, settings, icon, title)
+    slot.button:SetDurationText(slot.label, { textFormatter = CreateBuffExpiryFormatter(settings, icon, title) })
 end
 
 local function ConfigureNativeBuffWarning(native, kind, watch, settings)
@@ -2406,6 +2475,222 @@ local function SyncNativeBuffWarning(frame, kind, watch, settings)
     end
 end
 
+-- Oath is placed on one recipient. A solo player, party and raid use
+-- different unit tokens, so keep the group roster separate from self buffs.
+local function GetOathUnits()
+    local inRaid, grouped = read(IsInRaid), read(IsInGroup)
+    local count = read(GetNumGroupMembers)
+    if inRaid == true then
+        if not number(count) or count < 1 or count > 40 then return end
+        local units = {}
+        for index = 1, count do units[index] = "raid" .. index end
+        return units, "raid:" .. count
+    end
+    if grouped == false or count == 0 then return { "player" }, "solo" end
+    if inRaid ~= false or not number(count) or count < 1 or count > 5 then return end
+    local units = { "player" }
+    for index = 1, count - 1 do units[#units + 1] = "party" .. index end
+    return units, "party:" .. count
+end
+
+local function OathCasterIsPlayer(aura, unit)
+    local caster = read(function() return aura.sourceUnit end)
+    if caster == "player" then return true end
+    if type(caster) == "string" and caster ~= "" then
+        local own = read(UnitIsUnit, caster, "player")
+        if type(own) == "boolean" then return own end
+    end
+    local instanceID = read(function() return aura.auraInstanceID end)
+    if number(instanceID) then
+        local filtered = read(C_UnitAuras and C_UnitAuras.IsAuraFilteredOutByInstanceID,
+            unit, instanceID, OWN_BUFF_FILTER)
+        if type(filtered) == "boolean" then return not filtered end
+    end
+    if read(function() return aura.isFromPlayerOrPlayerPet end) == false then return false end
+end
+
+local function ReadOathOnUnit(unit, name)
+    local api = C_UnitAuras
+    if not api then return nil, false end
+    if read(UnitIsConnected, unit) == false then return nil, true end
+    if unit ~= "player" and type(UnitExists) == "function" and read(UnitExists, unit) ~= true then return nil, false end
+    -- A direct ID lookup can confirm absence without depending on localized
+    -- spell names or the player's other buffs. If it finds someone else's
+    -- Oath, continue with the player-filtered lookup for our own application.
+    local aura, readable
+    if unit == "player" and type(api.GetPlayerAuraBySpellID) == "function" then
+        aura, readable = queryAura(api.GetPlayerAuraBySpellID, OATH_SPELL)
+    else
+        aura, readable = queryAura(api.GetUnitAuraBySpellID, unit, OATH_SPELL)
+    end
+    local observable = unit == "player" or read(UnitIsVisible, unit) ~= false
+    local idAbsent = readable and not aura and observable
+    if readable and aura and OathCasterIsPlayer(aura, unit) == true then return aura, true end
+    if name and type(api.GetAuraDataBySpellName) == "function" then
+        aura, readable = queryAura(api.GetAuraDataBySpellName, unit, name, OWN_BUFF_FILTER)
+        if readable then
+            if not aura then return nil, observable end
+            local id = read(function() return aura.spellId end)
+            if (not id or id == OATH_SPELL) and OathCasterIsPlayer(aura, unit) ~= false then return aura, true end
+        end
+    end
+    if idAbsent then return nil, true end
+    local complete = true
+    for index = 1, 255 do
+        aura, readable = queryAura(api.GetAuraDataByIndex, unit, index, OWN_BUFF_FILTER)
+        if not readable then return nil, false end
+        if not aura then return nil, complete and observable end
+        local id = read(function() return aura.spellId end)
+        if not number(id) then complete = false end
+        if id == OATH_SPELL and OathCasterIsPlayer(aura, unit) ~= false then return aura, true end
+    end
+    return nil, false
+end
+
+local function ScanOath(now, restricted)
+    if now < oathScan.nextAt then return end
+    oathScan.nextAt = now + 1
+    oathScan.lastAt = now
+    oathScan.known, oathScan.present, oathScan.expires = false, false, nil
+    oathScan.units, oathScan.key = GetOathUnits()
+    oathScan.complete = false
+    if not oathScan.units then return end
+    oathScan.complete = true
+    for _, unit in ipairs(oathScan.units) do
+        if unit ~= "player" and type(UnitExists) == "function" and read(UnitExists, unit) == false
+            and read(UnitIsConnected, unit) ~= false then oathScan.complete = false end
+    end
+    if restricted then return end
+    local name = read(C_Spell and C_Spell.GetSpellName, OATH_SPELL)
+    local complete = oathScan.complete
+    for _, unit in ipairs(oathScan.units) do
+        local aura, readable = ReadOathOnUnit(unit, name)
+        if not readable then complete = false end
+        if aura then
+            local expires = read(function() return aura.expirationTime end)
+            if not number(expires) or expires == 0 or expires > now then
+                oathScan.known, oathScan.present = true, true
+                oathScan.expires = number(expires) and expires or nil
+                return
+            end
+        end
+    end
+    oathScan.known = complete
+end
+
+local function SetOathDuration(native, slot)
+    if not native.formatter or slot.durationFailed then return end
+    local ok, err = pcall(function()
+        if not slot.label then
+            local label = slot.button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            label:SetPoint("LEFT", native.root, "LEFT")
+            label:SetJustifyH("LEFT")
+            label:SetWordWrap(false)
+            label:SetFont(label:GetFont(), 16, "OUTLINE")
+            label:SetTextColor(1, 0.82, 0.35)
+            label:SetShadowColor(0, 0, 0, 1)
+            label:SetShadowOffset(1, -1)
+            slot.label = label
+        end
+        slot.button:SetDurationText(slot.label, { textFormatter = native.formatter })
+    end)
+    if not ok then
+        slot.durationFailed = true
+        if slot.label then pcall(slot.label.Hide, slot.label) end
+        if not native.durationWarning then
+            native.durationWarning = true
+            iST:DebugMsg("Native Oath duration unavailable: " .. tostring(err), 2)
+        end
+    end
+end
+
+-- Use one native presence group per recipient. All missing-aura clips must
+-- be open for the single warning to be visible. The same aura button renders
+-- the expiry message, so a separate set of raid aura containers is avoidable.
+local function CreateOathEntry(native, previous)
+    local entry = { buttons = {}, container = CreateBuffContainer(native.root), formatter = native.formatter }
+    entry.container:SetEnabled(false)
+    entry.container:AddAuraGroup("own", OWN_BUFF_FILTER, {
+        candidateFilters = { includeSpellIDs = { [OATH_SPELL] = true } },
+        maxFrameCount = 1,
+        layout = { elementWidth = AURA_WARNING_SPAN, elementHeight = 1 },
+        initializeFrame = function(button)
+            button:EnableMouse(false)
+            local slot = { button = button }
+            entry.buttons[#entry.buttons + 1] = slot
+            SetOathDuration(native, slot)
+        end,
+    })
+    entry.clip = CreateBuffAbsenceClip(native.root, entry.container, 1, previous and previous.clip)
+    return entry
+end
+
+local function ConfigureOathNative(native, units, key, settings, icon, title)
+    local styleChanged = not native.formatter or native.showIcon ~= settings.showIcon
+        or native.showTime ~= settings.showTime or native.warningSeconds ~= settings.warningSeconds
+    if styleChanged then
+        local ok, formatter = pcall(CreateBuffExpiryFormatter, settings, icon, title)
+        native.formatter = ok and formatter or nil
+    end
+    local count = units and #units or 0
+    for index = 1, count do
+        local entry = native.entries[index]
+        if not entry then
+            entry = CreateOathEntry(native, native.entries[index - 1])
+            native.entries[index] = entry
+        elseif entry.formatter ~= native.formatter then
+            for _, slot in ipairs(entry.buttons) do
+                SetOathDuration(native, slot)
+            end
+            entry.formatter = native.formatter
+        end
+        if entry.unit ~= units[index] then
+            local result = entry.container:SetUnit(units[index])
+            if secret(result) or result == false then error("Oath recipient unavailable") end
+            entry.unit = units[index]
+        end
+        if not entry.enabled then entry.container:SetEnabled(true); entry.enabled = true end
+    end
+    for index = count + 1, #native.entries do
+        local entry = native.entries[index]
+        if entry.enabled then entry.container:SetEnabled(false); entry.enabled = false end
+    end
+    if count > 0 then
+        local clip = native.entries[count].clip
+        if not native.missing then native.missing = CreateBuffWarningRow(native.root, clip)
+        elseif native.missing:GetParent() ~= clip then native.missing:SetParent(clip) end
+        RenderReminder(native.missing, settings.showIcon, icon, MissingBuffMessage("OATH", nil, title), "", true)
+    end
+    native.key, native.enabled, native.configured = key, count > 0, count > 0
+    native.showIcon, native.showTime, native.warningSeconds = settings.showIcon, settings.showTime, settings.warningSeconds
+end
+
+local function SyncOathNative(frame, settings, enabled, icon, title)
+    local native = frame.nativeBuff
+    local key = enabled and oathScan.complete and oathScan.key or nil
+    if not key and (not native or not native.enabled) then return end
+    if native and native.key == key and native.configured and native.showIcon == settings.showIcon
+        and native.showTime == settings.showTime and native.warningSeconds == settings.warningSeconds then return end
+    if iST:AreNativeAuraUpdatesRestricted() or frame.nativeBuffFailed then return end
+    if not native then
+        if not iST.EnsureNativeAuraContainer() then return end
+        local root = CreateFrame("Frame", nil, frame)
+        root:SetAllPoints(frame)
+        root:EnableMouse(false)
+        root:Hide()
+        native = { root = root, entries = {} }
+        frame.nativeBuff = native
+    end
+    local ok, err = pcall(ConfigureOathNative, native, key and oathScan.units, key, settings, icon, title)
+    if not ok then
+        native.configured, native.enabled = false, false
+        native.root:Hide()
+        for _, entry in ipairs(native.entries) do pcall(entry.container.SetEnabled, entry.container, false) end
+        frame.nativeBuffFailed = true
+        iST:DebugMsg("Native Oath reminder could not be configured: " .. tostring(err), 2)
+    end
+end
+
 function iST:UpdateReminders(fromBuffUpdate)
     if not self.ReminderFrames then return end
     local now, state = GetTime(), self.State
@@ -2444,7 +2729,9 @@ function iST:UpdateReminders(fromBuffUpdate)
             end
         end
     end
-    if not (buffRemindersEnabled() or next(previewUntil) or state.EditMode or worker:IsShown()) then
+    local oathNative = self.ReminderFrames.OATH.nativeBuff
+    if not (buffRemindersEnabled() or next(previewUntil) or state.EditMode or worker:IsShown()
+        or (oathNative and oathNative.enabled)) then
         if retryTalentTree then worker:Show() end
         return
     end
@@ -2468,6 +2755,7 @@ function iST:UpdateReminders(fromBuffUpdate)
     if state.ReminderAuraRestricted ~= auraRestricted then
         state.ReminderAuraRestricted = auraRestricted
         nextBuffScan = 0
+        oathScan.nextAt = 0
         self:DebugMsg(auraRestricted and "Reminder aura reads are restricted."
             or "Reminder aura reads are available.", 3)
     end
@@ -2481,6 +2769,16 @@ function iST:UpdateReminders(fromBuffUpdate)
     end
     SyncBuffWatches(paladinVisible, restedEligible)
     scanBuffReminders(now, inCombat, auraRestricted, awarenessEligible)
+    local oathSettings = iSTSettings.reminders.OATH
+    local oathEnabled = oathSettings.enabled and paladinVisible and HasOathTalent()
+        and not HiddenInBattleground(oathSettings)
+    local oathRestricted = oathEnabled and (auraRestricted
+        or read(C_Secrets and C_Secrets.ShouldSpellAuraBeSecret, OATH_SPELL) == true)
+    if oathEnabled then
+        if oathScan.restricted ~= oathRestricted then oathScan.nextAt = 0 end
+        oathScan.restricted = oathRestricted
+        ScanOath(now, oathRestricted)
+    else oathScan.nextAt = 0 end
     for _, kind in ipairs(self.BuffReminderKinds) do
         local frame = self.ReminderFrames[kind]
         local settings = iSTSettings.reminders[kind]
@@ -2488,6 +2786,7 @@ function iST:UpdateReminders(fromBuffUpdate)
         local generic = self.GenericReminderKinds[kind]
         local visible = BuffReminderVisible(kind, settings, paladinVisible)
         if kind == "WELL_RESTED" then visible = restedEligible end
+        if kind == "OATH" then visible = oathEnabled end
         if visible and settings.enabled and (not awareness or awarenessEligible)
             and (kind ~= "FURY" or furyActive) then ticking = true end
         if previewUntil[kind] and now >= previewUntil[kind] then previewUntil[kind] = nil end
@@ -2503,6 +2802,13 @@ function iST:UpdateReminders(fromBuffUpdate)
             title = state.CurrentSealName or L["ReminderSeal"]
             icon = state.CurrentSealIcon
             if secret(icon) then icon = nil end
+        elseif kind == "OATH" then
+            title = self:GetReminderTitle(kind)
+            if oathEnabled then
+                known, active, expires = oathScan.known, oathScan.present, oathScan.expires
+                if not frame.fallbackIcon then frame.fallbackIcon = read(C_Spell and C_Spell.GetSpellTexture, OATH_SPELL) end
+                icon = frame.fallbackIcon
+            end
         else
             title = self:GetReminderTitle(kind)
             if watch then
@@ -2555,7 +2861,9 @@ function iST:UpdateReminders(fromBuffUpdate)
         local warning = known and (not active or needsStacks or expiring)
         -- Well Fed has many spell IDs. Its localized aura name covers food ranks
         -- without a fixed list that could show a false missing warning in combat.
-        if kind ~= "WELL_FED" and not inCombat then
+        if kind == "OATH" then
+            SyncOathNative(frame, settings, oathEnabled, icon or 134400, title)
+        elseif kind ~= "WELL_FED" and not inCombat then
             local nativeWatch = watch
             if (kind == "SEAL" and visible and settings.enabled) or (kind == "FURY" and furyActive) then
                 nativeWatch = GetNativeSelfWatch(kind)
@@ -2565,10 +2873,30 @@ function iST:UpdateReminders(fromBuffUpdate)
         local native = frame.nativeBuff
         local displayVisible = visible and not (generic and inCombat and settings.hideInCombat)
         local useNative = auraRestricted or unknownCaster or (inCombat and watch ~= nil)
+        if kind == "OATH" then
+            useNative = (oathRestricted or not known or (active and expires == nil and settings.warningSeconds > 0))
+                and oathScan.complete == true
+                and native and native.key == oathScan.key
+        end
         local showNative = (useNative and not preview and displayVisible and settings.enabled and eligible
             and native and native.enabled and native.configured) == true
         local show = showNative or (displayVisible and (preview or (settings.enabled and eligible
             and (activityTime ~= nil or warning)))) == true
+        if kind == "OATH" and settings.enabled and iSTSettings.debugMode then
+            local status = not paladinVisible and "addon disabled or class filter"
+                or not oathEnabled and "spell or visibility filter not confirmed"
+                or not eligible and "hidden by reminder settings"
+                or showNative and "native aura display"
+                or not known and "aura status unavailable"
+                or not active and "missing" or expiring and "expiring" or "active"
+            local message = string.format("Oath of Light: %s; %s; %s; display %s.",
+                oathScan.talentSource or "spell not checked", oathScan.key or "roster unavailable",
+                status, show and "shown" or "hidden")
+            if oathScan.debugMessage ~= message then
+                oathScan.debugMessage = message
+                self:DebugMsg(message, 3)
+            end
+        end
         -- A Fury timer can become stale while its aura is unreadable in combat.
         -- Sound "missing" only after Fury itself was confirmed absent.
         local soundActive = kind == "FURY" and state.FuryPresent == true or active and not needsStacks
@@ -2614,6 +2942,7 @@ function iST:UpdateReminders(fromBuffUpdate)
             if settings.showIcon and not icon then
                 local spell = remindersBySpell[kind] and remindersBySpell[kind][1]
                 local spellID = spell and spell.id or kind == "FURY" and FURY_SPELL
+                    or kind == "OATH" and OATH_SPELL
                     or kind == "SEAL" and self.SEAL_SPELL_IDS[iSTSettings.twistFromSeal]
                 if frame.fallbackSpellID ~= spellID or not frame.fallbackIcon then
                     frame.fallbackIcon = spellID and read(C_Spell and C_Spell.GetSpellTexture, spellID)
@@ -2643,7 +2972,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED",
     "PVP_MATCH_ACTIVE", "PVP_MATCH_COMPLETE",
     "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED",
-    "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED",
+    "PLAYER_LEVEL_UP", "PLAYER_EQUIPMENT_CHANGED", "GROUP_ROSTER_UPDATE", "SPELLS_CHANGED",
     "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED",
     "UNIT_AURA", "UNIT_SPELLCAST_SUCCEEDED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
     "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_NODE_CHANGED",
@@ -2659,6 +2988,20 @@ for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_
 end
 events:SetScript("OnEvent", function(_, event, ...)
     if not iSTSettings or not iST.ReminderFrames then return end
+    if event == "SPELLS_CHANGED" then
+        oathScan.talentChecked = nil
+        if iSTSettings.reminders.OATH.enabled then
+            oathScan.nextAt = 0
+            iST:UpdateReminders(true)
+        end
+        return
+    end
+    if event == "GROUP_ROSTER_UPDATE" then
+        if iSTSettings.reminders.OATH.enabled then
+            oathScan.nextAt = math.min(oathScan.nextAt, math.max(GetTime(), (oathScan.lastAt or 0) + 0.5))
+        end
+        return
+    end
     if event == "UNIT_AURA" or event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit = ...
         if secret(unit) or unit ~= "player" then return end
@@ -2695,6 +3038,8 @@ events:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_REGEN_ENABLED" then
         lastSealCombatAt = GetTime()
         nextBuffScan = 0
+        oathScan.nextAt = 0
+        if not oathScan.talentKnown then oathScan.talentChecked = nil end
         if not abilityTalentsComplete then activeAbilityTalents = nil end
         for _, kind in ipairs(iST.AbilityReminderKinds) do
             local frame = iST.ReminderFrames[kind]
@@ -2702,10 +3047,12 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "PLAYER_LOGIN" then
         lastSealCombatAt = GetTime()
+        oathScan.talentChecked = nil
         reminderInstanceType, awarenessItem, playerLevel = nil, nil, nil
         if activeBlessingSpec then RefreshBlessingSpec() end
     elseif event == "PLAYER_ENTERING_WORLD" then
         nextBuffScan = 0
+        oathScan.nextAt = 0
         if activeBlessingSpec then RefreshBlessingSpec() end
         InvalidateAbilityRanks()
         for _, watch in pairs(buffWatches) do
@@ -2774,7 +3121,13 @@ events:SetScript("OnEvent", function(_, event, ...)
         if secret(unit) or unit ~= "player" or not number(spellID) then return end
         if spellID ~= FURY_SPELL then
             local blessing, aura = buffWatches.BLESSING, buffWatches.AURA
-            if (blessing and blessing.ids[spellID]) or (aura and aura.ids[spellID]) then
+            if spellID == OATH_SPELL and iSTSettings.reminders.OATH.enabled then
+                oathScan.nextAt = 0
+                C_Timer.After(0.1, function()
+                    oathScan.nextAt = 0
+                    if iSTSettings.reminders.OATH.enabled then iST:UpdateReminders() end
+                end)
+            elseif (blessing and blessing.ids[spellID]) or (aura and aura.ids[spellID]) then
                 nextBuffScan = 0
                 iST:UpdateReminders()
             elseif RecordMealCast(spellID) then

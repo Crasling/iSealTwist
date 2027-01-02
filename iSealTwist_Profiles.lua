@@ -9,6 +9,8 @@ local MAX_CODE_LENGTH = 32000
 local MAX_PROFILES = 30
 local MAIN_NAME = "Main"
 local PREVIOUS_NAME = "Previous setup"
+local GLOBAL_SETTINGS = { enabled = true, onlyAsPaladin = true, debugMode = true,
+    MinimapButton = true, barLocked = true }
 local POSITION_TEMPLATES = {
     sealIconPoint = { 0, 0 },
     echoTimerPoint = { 0, 0 },
@@ -25,6 +27,7 @@ local ANCHORS = { CENTER = true, TOP = true, BOTTOM = true, LEFT = true, RIGHT =
     TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
 local NUMBER_LIMITS = {
     echoSideLineHeight = { 60, 240 },
+    echoSideLineSpacing = iST.CONSTANTS.ECHO_SIDE_LINE_SPACING_RANGE,
     ["reminders.HOLY_SHIELD.chargeArcScale"] = { 0.5, 1.5 },
     barWidth = { 100, 500 }, barHeight = { 15, 50 }, sealIconSize = { 16, 64 },
     swingTextSize = { 8, 28 }, stackCounterTextSize = { 10, 50 },
@@ -37,6 +40,8 @@ local NUMBER_LIMITS = {
     nameplateEchoPipSize = { 10, 40 },
     nameplateEchoOffsetY = iST.CONSTANTS.NAMEPLATE_ECHO_OFFSET_RANGE, twistFromStacks = { 0, 3 },
     twistIntoStacks = { 0, 3 }, ["MinimapButton.minimapPos"] = { 0, 360 },
+    ["reminders.SELF_FLASH.healthThreshold"] = { 10, 95 },
+    ["reminders.SELF_HOLY_LIGHT.healthThreshold"] = { 10, 95 },
 }
 -- Accept retired settings in older setup codes without restoring them.
 local RETIRED_FIELDS = {
@@ -46,6 +51,9 @@ local RETIRED_FIELDS = {
     ["worldEchoCueColor.b"] = "number", ["worldEchoCueColor.a"] = "number",
     ["worldEchoCuePoint.1"] = "number", ["worldEchoCuePoint.2"] = "number",
     soundThreeStacks = "boolean", soundThreeStacksChoice = "string", echoSoundTrigger = "string",
+    ["reminders.OATH.auraUnit"] = "string", ["reminders.OATH.showText"] = "boolean",
+    ["reminders.OATH.glowReminder"] = "boolean", ["reminders.OATH.glowActionButton"] = "boolean",
+    ["reminders.OATH.cooldownMode"] = "string",
 }
 for _, kind in ipairs(iST.AbilityReminderKinds) do
     local prefix = "reminders." .. kind .. "."
@@ -320,6 +328,13 @@ local function RecoverProfile(profiles, oldName, snapshot)
 end
 
 local function InstallSnapshot(snapshot, name, mainProfile)
+    if iSTSettings.activeSpecGroup then
+        local blessing = snapshot.reminders.BLESSING
+        if iSTSettings.activeSpecGroup == 2 and blessing.secondarySpell ~= "PRIMARY" then
+            blessing.spell = blessing.secondarySpell
+        end
+        blessing.secondarySpell = "PRIMARY"
+    end
     snapshot.mainProfile = mainProfile
     snapshot.previousSetup = iSTSettings.previousSetup
     snapshot.activeProfileName = name
@@ -329,6 +344,8 @@ local function InstallSnapshot(snapshot, name, mainProfile)
     snapshot.hitDebugCapture = iSTSettings.hitDebugCapture
     snapshot.indicatorsMigrated = true
     snapshot.portraitSocketsMigrated = iSTSettings.portraitSocketsMigrated
+    snapshot.specSetups = iSTSettings.specSetups
+    snapshot.activeSpecGroup = iSTSettings.activeSpecGroup
     iSTSettings = snapshot
     iST:InitializeSettings()
     if iST.State.Initialized then iST:SyncEchoSounds() end
@@ -394,7 +411,10 @@ function iST:ReconcileActiveProfileOnLoad()
     MigratePortraitSockets()
     local active = self:GetActiveProfileName()
     if active == MAIN_NAME then return end
+    local group = iSTSettings.activeSpecGroup
+    local other = (group == 1 or group == 2) and iSTSettings.specSetups and iSTSettings.specSetups[3 - group]
     local profiles = ProfileStore()
+    if other and type(other.profileName) == "string" and ResolveProfileName(other.profileName, profiles) == active then return end
     local localSnapshot = CleanSnapshot(iSTSettings, false)
     local sharedSnapshot = CleanSnapshot(profiles[active], false)
     if not localSnapshot or not sharedSnapshot then return end
@@ -504,6 +524,117 @@ function iST:SaveActiveProfile()
     return true
 end
 
+-- The current setup stays in the normal settings table. Only inactive setups
+-- are stored separately, so all existing modules use the same settings API.
+function iST:GetActiveSpecGroup()
+    local api = C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup
+    if type(api) ~= "function" then return end
+    local ok, group = pcall(api, false, false)
+    if ok and not (issecretvalue and issecretvalue(group)) and (group == 1 or group == 2) then
+        return group
+    end
+end
+
+local function CaptureSpec()
+    local settings = CleanSnapshot(iSTSettings, false)
+    if not settings then return end
+    return { settings = settings, mainProfile = iSTSettings.mainProfile,
+        previousSetup = iSTSettings.previousSetup, profileName = iSTSettings.activeProfileName,
+        baseline = iSTSettings.activeProfileBaselineCode }
+end
+
+local function CopyValues(target, source)
+    for key in pairs(target) do
+        if source[key] == nil then target[key] = nil end
+    end
+    for key, value in pairs(source) do
+        if type(value) == "table" and type(target[key]) == "table" then
+            CopyValues(target[key], value)
+        else
+            target[key] = value
+        end
+    end
+end
+
+function iST:RefreshSpecSetup()
+    if not iSTSettings or self.State.InCombat or (InCombatLockdown and InCombatLockdown()) then return end
+    local group = self:GetActiveSpecGroup()
+    if not group then return end
+    local current = iSTSettings.activeSpecGroup
+    if group == current then self.State.PendingSpecSetup = nil; return end
+    if self.State.Initialized and self:AreNativeAuraUpdatesRestricted() then
+        self.State.PendingSpecSetup = true
+        return
+    end
+    self.State.PendingSpecSetup = nil
+    if current ~= 1 and current ~= 2 then
+        -- Migrate the old character-wide setup into both specs, including the
+        -- separately selected secondary blessing from earlier releases.
+        local other = CleanSnapshot(iSTSettings, false)
+        if not other then return end
+        local blessing = iSTSettings.reminders.BLESSING
+        local primary = blessing.spell
+        local secondary = blessing.secondarySpell ~= "PRIMARY" and blessing.secondarySpell or primary
+        local hadSecondary = blessing.secondarySpell ~= "PRIMARY"
+        blessing.spell = group == 1 and primary or secondary
+        blessing.secondarySpell = "PRIMARY"
+        other.reminders.BLESSING.spell = group == 1 and secondary or primary
+        other.reminders.BLESSING.secondarySpell = "PRIMARY"
+        iSTSettings.specSetups = { [3 - group] = { settings = other, profileName = MAIN_NAME } }
+        iSTSettings.activeSpecGroup = group
+        -- An old named template may still be used by other characters. Keep
+        -- its original two Blessing choices when migrating this character.
+        if hadSecondary and iSTSettings.activeProfileName and iSTSettings.activeProfileName ~= MAIN_NAME then
+            iSTSettings.activeProfileBaselineCode = nil
+        end
+        if self.State.Initialized then self:ApplySpecSetup() end
+        return
+    end
+    local saved = self:SaveActiveProfile()
+    if not saved then return end
+    local outgoing = CaptureSpec()
+    if not outgoing then return end
+    local setups = iSTSettings.specSetups or {}
+    local incoming = setups[group] or { settings = outgoing.settings, profileName = MAIN_NAME }
+    local snapshot = CleanSnapshot(incoming.settings, false)
+    if not snapshot then return end
+    local editing = self.State.EditMode == true
+    if self.State.TestMode then self:StopTestMode() end
+    if self.QuickMacroFrame then self.QuickMacroFrame:Hide() end
+    if self.ProfileTransferFrame then self.ProfileTransferFrame:Hide() end
+    if outgoing.profileName == MAIN_NAME or not outgoing.profileName then outgoing.mainProfile = outgoing.settings end
+    setups[current], setups[group] = outgoing, nil
+    iSTSettings.specSetups, iSTSettings.activeSpecGroup = setups, group
+    -- Native aura frame callbacks retain references to reminder settings.
+    -- Keep those tables alive while changing their values.
+    for key in pairs(self.SettingsDefault) do
+        if not GLOBAL_SETTINGS[key] then iSTSettings[key] = snapshot[key] end
+    end
+    CopyValues(iSTSettings.reminders, snapshot.reminders)
+    iSTSettings.sealBarColors = snapshot.sealBarColors
+    for key in pairs(POSITION_TEMPLATES) do iSTSettings[key] = snapshot[key] end
+    iSTSettings.mainProfile, iSTSettings.previousSetup = incoming.mainProfile, incoming.previousSetup
+    iSTSettings.activeProfileName, iSTSettings.activeProfileBaselineCode = incoming.profileName, incoming.baseline
+    self:InitializeSettings()
+    if self.State.Initialized then self:ApplySpecSetup() end
+    if editing and self:CanEditLayout() then self:StartEditMode() end
+    return true
+end
+
+function iST:CopySetupToOtherSpec()
+    if self.State.InCombat or (InCombatLockdown and InCombatLockdown()) then return false, L["SettingsLeaveCombat"] end
+    local group = self:GetActiveSpecGroup()
+    if not group or group ~= iSTSettings.activeSpecGroup then return false, L["SpecUnavailable"] end
+    local snapshot, err = CleanSnapshot(iSTSettings, false)
+    if not snapshot then return false, err end
+    local setups = iSTSettings.specSetups or {}
+    iSTSettings.specSetups = setups
+    local previous = setups[3 - group]
+    setups[3 - group] = { settings = snapshot, profileName = MAIN_NAME,
+        previousSetup = previous and { settings = previous.settings, profileName = previous.profileName } }
+    return true, L["SpecCopied"]
+end
+
 function iST:SaveProfile(name)
     if InCombatLockdown and InCombatLockdown() then return false, L["SettingsLeaveCombat"] end
     local profiles = ProfileStore()
@@ -585,6 +716,20 @@ iST.StarterProfiles = {
         showCenterSwitchText = true, showEchoTimer = true,
         showSealName = true, showLatency = true,
     } },
+    { key = "ECHO_RET", label = "StarterEchoRet", spec = true, settings = {
+        showSwingBar = true, showSealIcon = true, showStackCounter = true,
+        showStackCircles = true, showCenterSwitchText = true, showEchoTimer = true,
+    }, abilities = { HAMMER = true, JUDGEMENT = true, HOLY_STRIKE = true } },
+    { key = "SHOCKADIN", label = "StarterShockadin", spec = true, settings = {
+        showSwingBar = true, showSealIcon = true,
+    }, abilities = { OATH = true, HOLY_SHOCK = true, JUDGEMENT = true, CONSECRATION = true, SELF_FLASH = true } },
+    { key = "PROTECTION", label = "StarterProtection", spec = true, settings = {
+        showSwingBar = true, showSealIcon = true,
+    }, abilities = { HOLY_SHIELD = true, CONSECRATION = true, JUDGEMENT = true, RECKONING = true, FURY = true } },
+    { key = "HOLY", label = "StarterHoly", spec = true, settings = {
+        showSwingBar = false, showSealIcon = false,
+    }, abilities = { OATH = true, HOLY_SHOCK = true, DIVINE_FAVOR = true, SELF_FLASH = true } },
+    { key = "CUSTOM", label = "StarterCustom", spec = true, settings = {} },
 }
 
 local function CreateProfileFromSnapshot(self, snapshot, name)
@@ -596,7 +741,7 @@ local function CreateProfileFromSnapshot(self, snapshot, name)
     end
     local applied, applyError = self:ApplyProfile(snapshot, validName)
     if not applied then return false, applyError, 10 end
-    profiles[validName] = snapshot
+    profiles[validName] = CleanSnapshot(iSTSettings, false)
     if type(iSTAccountSettings.profileRenames) == "table" then
         iSTAccountSettings.profileRenames[validName] = nil
     end
@@ -612,19 +757,33 @@ function iST:ApplyStarterProfile(key)
     if not starter then return false, L["ProfileSelectPreset"] end
     local snapshot, err = CleanSnapshot(iSTSettings, false)
     if not snapshot then return false, err end
+    if starter.spec then
+        if starter.abilities then
+            for _, kind in ipairs(self.AbilityReminderKinds) do
+                snapshot.reminders[kind].enabled = starter.abilities[kind] == true
+                snapshot.reminders[kind].glowActionButton = false
+            end
+            snapshot.reminders.FURY.enabled = starter.abilities.FURY == true
+            snapshot.reminders.OATH.enabled = starter.abilities.OATH == true
+            for _, key in ipairs({ "showStackCounter", "showStackCircles", "showCenterSwitchText", "showEchoTimer",
+                "showStackBarColor", "showVerticalSword", "showEchoSideLines", "showStackSwordImages",
+                "showPlayerWrathBubbles", "showNameplateEcho" }) do snapshot[key] = false end
+        end
+    else
+        snapshot.showSwingBar = true
+        snapshot.showStackBarColor = false
+        snapshot.showVerticalSword = false
+        snapshot.showEchoSideLines = false
+        snapshot.showPlayerWrathBubbles = false
+        snapshot.showNameplateEcho = false
+        snapshot.showSealIcon = true
+        snapshot.showSealTimer = true
+        snapshot.showWeaponSpeed = true
+        snapshot.showSwingRemaining = true
+        snapshot.barLocked = true
+        snapshot.stackCountPoint, snapshot.sealIconPoint, snapshot.echoTimerPoint = nil, nil, nil
+    end
     for setting, value in pairs(starter.settings) do snapshot[setting] = value end
-    snapshot.showSwingBar = true
-    snapshot.showStackBarColor = false
-    snapshot.showVerticalSword = false
-    snapshot.showEchoSideLines = false
-    snapshot.showPlayerWrathBubbles = false
-    snapshot.showNameplateEcho = false
-    snapshot.showSealIcon = true
-    snapshot.showSealTimer = true
-    snapshot.showWeaponSpeed = true
-    snapshot.showSwingRemaining = true
-    snapshot.barLocked = true
-    snapshot.stackCountPoint, snapshot.sealIconPoint, snapshot.echoTimerPoint = nil, nil, nil
 
     local profiles = ProfileStore()
     local base = self.L[starter.label]

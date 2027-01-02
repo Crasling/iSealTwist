@@ -2,6 +2,15 @@
  iSealTwist - Changelog
 ================================================================================
 
+v0.12.1 - Paladin Combat Assistant
+--------------------------------------------------------------------------------
+[ADDED] Independent setups for each specialization, automatically loaded when switching specs.
+[ADDED] Copy your current setup to the other specialization, with the previous setup saved for recovery.
+[ADDED] Oath of Light reminder checks your own Oath on yourself or any party or raid member.
+[ADDED] Flash of Light and Holy Light self-healing cues with adjustable health thresholds.
+[ADDED] Echo Retribution, Rex / Shockadin, Protection, Holy and Custom starter profiles.
+[ADDED] Adjust the spacing between both Echo side lines.
+
 v0.11.4 - Seal Pair & Reckoning
 --------------------------------------------------------------------------------
 [ADDED] Open the Seal Pair panel with /ist sealpair or /ist pair.

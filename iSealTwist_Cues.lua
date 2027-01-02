@@ -1684,8 +1684,8 @@ local function CreateEchoPhaseClip(parent, frame, row, phase)
 end
 
 local ECHO_SIDE_LINES = {
-    { point = "echoSideLineLeftPoint", x = -138 },
-    { point = "echoSideLineRightPoint", x = 138, mirrored = true },
+    { point = "echoSideLineLeftPoint", direction = -1 },
+    { point = "echoSideLineRightPoint", direction = 1, mirrored = true },
 }
 local ECHO_SIDE_ART = {
     CRESCENT = iST.AddonPath .. "Images\\Cues\\Echo_Side_Crescent.tga",
@@ -1781,7 +1781,6 @@ function iST:CreateEchoSideLineSample(parent)
     local samples = {}
     for index, side in ipairs(ECHO_SIDE_LINES) do
         local anchor = CreateFrame("Frame", nil, parent)
-        anchor:SetPoint("CENTER", parent, "CENTER", side.mirrored and 28 or -28, -10)
         anchor:EnableMouse(false)
         local bar = CreateEchoSideLineBar(anchor, side.mirrored)
         bar.art = CreateEchoSideLineFill(bar, bar)
@@ -1792,8 +1791,16 @@ function iST:CreateEchoSideLineSample(parent)
     return function()
         local height = 88
         local style = self:NormalizeEchoSideLineStyle(iSTSettings.echoSideLineStyle)
-        for _, sample in ipairs(samples) do
-            sample.anchor:SetSize(EchoSideLineWidth(height, style), height)
+        local width = EchoSideLineWidth(height, style)
+        local range = self.CONSTANTS.ECHO_SIDE_LINE_SPACING_RANGE
+        local fraction = (iSTSettings.echoSideLineSpacing - range[1]) / (range[2] - range[1])
+        local minOffset = width / 2 + 5
+        local maxOffset = parent:GetWidth() / 2 - width / 2 - 6
+        local offset = minOffset + (maxOffset - minOffset) * fraction
+        for index, sample in ipairs(samples) do
+            sample.anchor:SetSize(width, height)
+            sample.anchor:ClearAllPoints()
+            sample.anchor:SetPoint("CENTER", parent, "CENTER", ECHO_SIDE_LINES[index].direction * offset, -10)
             StyleEchoSideLine(sample.bar, height, iSTSettings.echoSideLineColor, style)
         end
     end
@@ -1801,10 +1808,29 @@ end
 
 local function AnchorEchoDisplay(frame, key, defaultX)
     local point = iSTSettings[key]
-    if frame.positionKey == key and frame.position == point then return end
+    if frame.positionKey == key and frame.position == point and (point or frame.defaultX == defaultX) then return end
     frame:ClearAllPoints()
     frame:SetPoint("CENTER", UIParent, "CENTER", point and point[1] or defaultX, point and point[2] or 0)
-    frame.positionKey, frame.position = key, point
+    frame.positionKey, frame.position, frame.defaultX = key, point, defaultX
+end
+
+function iST:SetEchoSideLineSpacing(value)
+    if CombatLocked() or type(value) ~= "number" or value ~= value then return false end
+    local range = self.CONSTANTS.ECHO_SIDE_LINE_SPACING_RANGE
+    value = math.max(range[1], math.min(range[2], value))
+    local previous = iSTSettings.echoSideLineSpacing
+    if value == previous then return false end
+    -- Keep any individually dragged positions and shift both sides by the
+    -- change in separation. Their saved vertical offsets remain intact.
+    local delta = (value - previous) / 2
+    for _, side in ipairs(ECHO_SIDE_LINES) do
+        local point = iSTSettings[side.point]
+        if point then iSTSettings[side.point] = { point[1] + side.direction * delta, point[2] } end
+    end
+    iSTSettings.echoSideLineSpacing = value
+    self:UpdateEchoSideLines(self.State.PreviewStacks or 0)
+    if self.State.EditMode then self:UpdateMoveOutlines() end
+    return true
 end
 
 local function FinishEchoDrag(frame, save)
@@ -2113,7 +2139,7 @@ function iST:UpdateEchoSideLines(count)
         if frame then
             if not preview then FinishEchoDrag(frame, false) end
             if selected and not locked then
-                AnchorEchoDisplay(frame, side.point, side.x)
+                AnchorEchoDisplay(frame, side.point, side.direction * iSTSettings.echoSideLineSpacing / 2)
 
                 local height = iSTSettings.echoSideLineHeight
                 local width = EchoSideLineWidth(height, style)

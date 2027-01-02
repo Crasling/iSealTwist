@@ -110,6 +110,7 @@ iST.CONSTANTS = {
     SEAL_DURATION = 30,            -- Forever seals are tracked from successful casts
     PARRY_EVENT_DELAY = 0.65,     -- Observed offset between Forever's parry and swing event streams
     NAMEPLATE_ECHO_OFFSET_RANGE = { -60, 300 },
+    ECHO_SIDE_LINE_SPACING_RANGE = { 100, 1000 },
     VERTICAL_SWORD_GLOW_SCALE_RANGE = { 75, 225 },
 }
 
@@ -414,6 +415,7 @@ iST.SettingsDefault = {
     showEchoSideLines = false,
     echoSideLineStyle = "CRESCENT",
     echoSideLineHeight = 120,
+    echoSideLineSpacing = 276,
     echoSideLineColor = { r = 1, g = 0.70, b = 0.26, a = 0.9 },
     swordFrameStyle = "Original",
     showVerticalSword = false,
@@ -563,6 +565,9 @@ function iST:InitializeSettings()
     iSTSettings.worldEchoCuePoint = nil
     iSTSettings.swordFrameStyle = self:NormalizeSwordStyle(iSTSettings.swordFrameStyle)
     iSTSettings.echoSideLineStyle = self:NormalizeEchoSideLineStyle(iSTSettings.echoSideLineStyle)
+    local spacingRange = self.CONSTANTS.ECHO_SIDE_LINE_SPACING_RANGE
+    iSTSettings.echoSideLineSpacing = math.max(spacingRange[1], math.min(spacingRange[2],
+        tonumber(iSTSettings.echoSideLineSpacing) or self.SettingsDefault.echoSideLineSpacing))
     self:NormalizeVerticalSwordSettings(iSTSettings)
     local swordOpacity = tonumber(iSTSettings.verticalSwordOpacity) or self.SettingsDefault.verticalSwordOpacity
     iSTSettings.verticalSwordOpacity = math.floor(math.max(0, math.min(100, swordOpacity)) + 0.5)
@@ -1410,6 +1415,46 @@ function iST:RestoreBarPosition()
         self.BarFrame:SetPoint(p[1], UIParent, p[3], p[4], p[5])
         self:AnchorAttachedIndicators()
     end
+end
+
+function iST:ApplySpecSetup()
+    local bar = self.BarFrame
+    if not bar then return end
+    bar:SetSize(iSTSettings.barWidth, iSTSettings.barHeight)
+    self:ApplyBarStyle()
+    local border = iSTSettings.borderNormalColor
+    local artwork = bar.artwork or bar
+    artwork:SetBackdropBorderColor(border.r, border.g, border.b, border.a or 1)
+    if bar.UpdateModernDimensions then bar:UpdateModernDimensions(iSTSettings.barHeight) end
+    self:ApplyBarTypography()
+    self:ApplyStackStageFormatter()
+    self:ApplyStackCounterColor()
+    self:ApplyWrathCircleSize()
+    self:RestoreBarPosition()
+    for _, key in ipairs({ "sealIcon", "echoTimer", "stackCount" }) do
+        local point, frame = iSTSettings[key .. "Point"], bar[key .. "Frame"]
+        if point and frame then
+            frame:ClearAllPoints()
+            frame:SetPoint("CENTER", UIParent, "CENTER", point[1], point[2])
+        end
+    end
+    if self.CenterSwitchFrame then
+        local point = iSTSettings.centerSwitchPoint
+        self.CenterSwitchFrame:ClearAllPoints()
+        self.CenterSwitchFrame:SetPoint(point[1], UIParent, point[3], point[4], point[5])
+    end
+    self.State.EchoSwitchBackSeal = nil
+    self.State.ReminderSoundStages = nil
+    self.State.ReminderSoundResumeAt = math.max(self.State.ReminderSoundResumeAt or 0, GetTime() + 1)
+    if self.RefreshReminderSpec then self:RefreshReminderSpec() end
+    self:RefreshUnsealedWrathState()
+    self:ApplyReminderSettings()
+    self:UpdateSealDisplay()
+    self:UpdateBarVisibility()
+    local _, playerClass = UnitClass("player")
+    if not IsSecret(playerClass) and playerClass == "PALADIN" then self:RefreshTwistMacro() end
+    self:UpdateMoveSurfaceMouse()
+    if self.SettingsFrame and self.SettingsFrame.RefreshActiveSetup then self.SettingsFrame.RefreshActiveSetup() end
 end
 
 function iST:ResetBarPosition()
@@ -3030,6 +3075,7 @@ local function ScheduleNativeAuraRecovery()
         iST.State.NativeRecoveryScheduled = nil
         if not iST.State.Initialized or iST:AreNativeAuraUpdatesRestricted() then return end
         iST.State.NativeRecoveryPending = nil
+        if iST.State.PendingSpecSetup and iST.RefreshSpecSetup then iST:RefreshSpecSetup() end
         iST:ResetNativePhaseBlocks()
         iST:ScanForActiveSealOutOfCombat("ADDON_RESTRICTION_STATE_CHANGED")
         iST:UpdateSealDisplay()
@@ -3080,6 +3126,7 @@ local function OnEvent(self, event, ...)
         local combat = InCombatLockdown and InCombatLockdown()
         if not IsSecret(combat) then
             iST.State.InCombat = combat == true
+            if iST.RefreshSpecSetup then iST:RefreshSpecSetup() end
             iST:UpdateBarVisibility()
         end
         -- Give login events time to settle before checking the saved macro.
@@ -3102,7 +3149,7 @@ local function OnEvent(self, event, ...)
         local states = Enum and Enum.AddOnRestrictionState
         if not iST.State.Initialized or not types or not states or IsSecret(restriction) or IsSecret(state)
             or state ~= states.Inactive or restriction == types.Chat then return end
-        if restriction ~= types.Combat or iST.State.NativeRecoveryPending or iST.State.PendingEchoSoundSync
+        if restriction ~= types.Combat or iST.State.NativeRecoveryPending or iST.State.PendingSpecSetup or iST.State.PendingEchoSoundSync
             or iST.State.CenterSwitchPhaseBlocked then
             ScheduleNativeAuraRecovery()
         end
@@ -3185,6 +3232,7 @@ local function OnEvent(self, event, ...)
 
     if event == "PLAYER_REGEN_ENABLED" then
         iST.State.InCombat = false
+        if iST.RefreshSpecSetup then iST:RefreshSpecSetup() end
         iST:UpdateMoveSurfaceMouse()
         iST.State.NativeRecoveryPending = iST:AreNativeAuraUpdatesRestricted() or nil
         iST:ResetNativePhaseBlocks()
@@ -3297,11 +3345,15 @@ local function OnEvent(self, event, ...)
         or event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED"
         or event == "PLAYER_SPECIALIZATION_CHANGED" then
         if event == "PLAYER_SPECIALIZATION_CHANGED" and (IsSecret((...)) or (...) ~= "player") then return end
+        if iST.RefreshSpecSetup then iST:RefreshSpecSetup() end
         iST:RefreshUnsealedWrathState()
         -- The event can arrive before the new tree is readable. Check once more
         -- after the game has had time to apply the loadout.
         C_Timer.After(0.25, function()
-            if iST.State.Initialized then iST:RefreshUnsealedWrathState() end
+            if iST.State.Initialized then
+                if iST.RefreshSpecSetup then iST:RefreshSpecSetup() end
+                iST:RefreshUnsealedWrathState()
+            end
         end)
         return
     end
@@ -3363,6 +3415,7 @@ function iST:OnAddonLoaded()
         iSTSettings.twistIntoSeal = iSTSettings.twistFromSeal == "Seal of Justice"
             and "Seal of Righteousness" or "Seal of Justice"
     end
+    if self.RefreshSpecSetup then self:RefreshSpecSetup() end
 
     local _, playerClass = UnitClass("player")
     -- Settings remain accessible even when this class cannot use the timer.
@@ -3392,6 +3445,7 @@ function iST:OnAddonLoaded()
 end
 
 function iST:OnPlayerLogin()
+    if self.RefreshSpecSetup then self:RefreshSpecSetup() end
     if self.State.Initialized then
         self:PrintToChat(L["StartupMessage"]:format(Title, self.GameVersionName, Version))
     end
@@ -3410,6 +3464,7 @@ function iST:OnPlayerLogin()
     -- Check the talent and active buffs again after the player UI has loaded.
     C_Timer.After(1, function()
         if iST.State.Initialized then
+            if iST.RefreshSpecSetup then iST:RefreshSpecSetup() end
             iST:RefreshUnsealedWrathState()
             iST:ScanForActiveSealOutOfCombat("PLAYER_LOGIN")
             iST:UpdateSealDisplay()
